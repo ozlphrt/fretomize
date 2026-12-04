@@ -913,27 +913,32 @@ export function Drill() {
         };
       }
       const isPrep = phase === 'prep';
+      const hasCustomPrompt = step.prompt !== step.answer;
       if (step.kind === 'intro' && step.position) {
         return {
           cap: isPrep ? 'GET READY · NEW NOTE' : 'PLAY THIS · NEW NOTE',
           primary: '',
           tone: 'good',
           cues,
-          detail: isPrep ? 'Get ready — follow green dot below' : 'New note · Follow green dot below',
+          detail: hasCustomPrompt
+            ? `${step.prompt} · Follow green dot below`
+            : isPrep
+              ? 'Get ready — follow green dot below'
+              : 'New note · Follow green dot below',
           pulse: sessionPulse,
         };
       }
       if (step.position) {
         const octRule = settings.strictOctave ? 'Exact octave' : 'Any octave';
         const modeTag = step.kind === 'block' ? 'Repeat' : step.kind === 'final' ? 'Final check' : 'Recall';
-        const baseDetail = step.position.fret === 0
-          ? `Open low octave · ${modeTag}`
-          : step.position.fret === 12
-            ? `12th-fret high octave · ${modeTag}`
-            : hint
-              ? 'Green dot shown below'
-              : step.prompt !== step.answer
-                ? step.prompt
+        const baseDetail = hasCustomPrompt
+          ? `${step.prompt} · ${modeTag}`
+          : step.position.fret === 0
+            ? `Open low octave · ${modeTag}`
+            : step.position.fret === 12
+              ? `12th-fret high octave · ${modeTag}`
+              : hint
+                ? 'Green dot shown below'
                 : level?.relaxedTiming
                   ? 'Focus mode · No timer, speed tracked'
                   : `${octRule} · Click SHOW NOTE if stuck`;

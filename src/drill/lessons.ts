@@ -177,6 +177,173 @@ export function focusPlan(ctx: PlanCtx): PlanStep[] {
   return mixSeg(ctx, pool, 'final', 12, 'final');
 }
 
+/** Find a comfortable 1-position box fingering across strings for a semitone offset list. */
+function findBoxSequence(t: Tuning, rootPc: number, semitones: readonly number[], preferFret = 3): Pos[] {
+  const maxRootStr = Math.min(2, t.strings.length - 1);
+  const candidates: Pos[] = [];
+  for (let s = 0; s <= maxRootStr; s++) {
+    for (const f of fretsWhere(t, s, (pc) => pc === rootPc, 0, 9)) {
+      candidates.push([s, f]);
+    }
+  }
+  candidates.sort((a, b) => (a[0] - b[0]) * 4 + (Math.abs(a[1] - preferFret) - Math.abs(b[1] - preferFret)));
+
+  for (const [s0, f0] of candidates) {
+    const rootMidi = t.strings[s0] + f0;
+    const anchorFret = Math.max(1, f0);
+    const seq: Pos[] = [];
+    let prevS = s0;
+    let valid = true;
+
+    for (const semi of semitones) {
+      const targetMidi = rootMidi + semi;
+      let best: Pos | null = null;
+      let bestCost = Infinity;
+      for (let s = s0; s < t.strings.length; s++) {
+        const f = targetMidi - t.strings[s];
+        if (f < 0 || f > 12) continue;
+        const outOfBox = f > 0 && (f < anchorFret - 1 || f > anchorFret + 4) ? 20 : 0;
+        const cost = outOfBox + Math.abs(f - anchorFret) * 1.4 + Math.abs(s - prevS) * 1.2 + (s < prevS ? 6 : 0);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = [s, f];
+        }
+      }
+      if (!best) {
+        valid = false;
+        break;
+      }
+      seq.push(best);
+      prevS = best[0];
+    }
+    if (valid && seq.length === semitones.length) return seq;
+  }
+
+  // Fallback by pitch-class nearest preferFret if an extreme tuning exceeds fret 12
+  return semitones.map((semi) => {
+    const pc = (rootPc + semi) % 12;
+    let best: Pos = [0, 0];
+    let bestDist = Infinity;
+    for (let s = 0; s < t.strings.length; s++) {
+      for (const f of fretsWhere(t, s, (p) => p === pc, 0, 12)) {
+        const d = Math.abs(f - preferFret);
+        if (d < bestDist) {
+          bestDist = d;
+          best = [s, f];
+        }
+      }
+    }
+    return best;
+  });
+}
+
+function dedupePos(seq: readonly Pos[]): Pos[] {
+  const seen = new Set<string>();
+  const out: Pos[] = [];
+  for (const p of seq) {
+    const k = `${p[0]}:${p[1]}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function scaleBoxPlan(
+  title: string,
+  rootPc: number,
+  semitones: readonly number[],
+  degreeLabels: readonly string[],
+  preferFret = 3,
+) {
+  return (ctx: PlanCtx): PlanStep[] => {
+    const seq = findBoxSequence(ctx.tuning, rootPc, semitones, preferFret);
+    if (!seq.length) return [];
+    const steps: PlanStep[] = [];
+    seq.forEach(([s, f], i) => {
+      const noteName = nm(pitchClass(ctx.tuning.strings[s] + f), ctx.acc);
+      steps.push(mk(ctx, s, f, `i${i}`, 'intro', undefined, `${title} · ${degreeLabels[i]} (${noteName})`));
+    });
+    seq.forEach(([s, f], i) => {
+      steps.push(mk(ctx, s, f, 'asc', 'mix', undefined, `${title} · ${degreeLabels[i]}`));
+    });
+    for (let i = seq.length - 2; i >= 0; i--) {
+      const [s, f] = seq[i];
+      steps.push(mk(ctx, s, f, 'desc', 'mix', undefined, `${title} · ${degreeLabels[i]} (desc)`));
+    }
+    steps.push(...mixSeg(ctx, dedupePos(seq), 'final', 10, 'final'));
+    return steps;
+  };
+}
+
+interface ChordSpec {
+  label: string;
+  rootPc: number;
+  intervals: readonly number[];
+  toneLabels: readonly string[];
+  preferFret?: number;
+}
+
+function chordSetPlan(chords: readonly ChordSpec[]) {
+  return (ctx: PlanCtx): PlanStep[] => {
+    const resolved = chords.map((ch) => ({
+      ...ch,
+      seq: findBoxSequence(ctx.tuning, ch.rootPc, ch.intervals, ch.preferFret ?? 3),
+    }));
+    const steps: PlanStep[] = [];
+    resolved.forEach((ch, ci) => {
+      ch.seq.forEach(([s, f], i) => {
+        const noteName = nm(pitchClass(ctx.tuning.strings[s] + f), ctx.acc);
+        steps.push(mk(ctx, s, f, `ci${ci}`, 'intro', undefined, `${ch.label} · ${ch.toneLabels[i]} (${noteName})`));
+      });
+    });
+    resolved.forEach((ch, ci) => {
+      ch.seq.forEach(([s, f], i) => {
+        steps.push(mk(ctx, s, f, `cm${ci}`, 'mix', undefined, `${ch.label} · ${ch.toneLabels[i]}`));
+      });
+    });
+    resolved.forEach((ch) => {
+      ch.seq.forEach(([s, f], i) => {
+        steps.push(mk(ctx, s, f, 'final', 'final', undefined, `${ch.label} · ${ch.toneLabels[i]}`));
+      });
+    });
+    return steps;
+  };
+}
+
+function modesComparePlan(
+  modes: readonly {
+    label: string;
+    rootPc: number;
+    semitones: readonly number[];
+    degreeLabels: readonly string[];
+    preferFret?: number;
+  }[],
+) {
+  return (ctx: PlanCtx): PlanStep[] => {
+    const resolved = modes.map((m) => ({
+      ...m,
+      seq: findBoxSequence(ctx.tuning, m.rootPc, m.semitones, m.preferFret ?? 3),
+    }));
+    const steps: PlanStep[] = [];
+    resolved.forEach((m, mi) => {
+      m.seq.forEach(([s, f], i) => {
+        const noteName = nm(pitchClass(ctx.tuning.strings[s] + f), ctx.acc);
+        steps.push(mk(ctx, s, f, `mi${mi}`, 'intro', undefined, `${m.label} · ${m.degreeLabels[i]} (${noteName})`));
+      });
+    });
+    resolved.forEach((m, mi) => {
+      m.seq.forEach(([s, f], i) => {
+        steps.push(mk(ctx, s, f, `mm${mi}`, 'mix', undefined, `${m.label} · ${m.degreeLabels[i]}`));
+      });
+    });
+    const pool = dedupePos(resolved.flatMap((m) => m.seq));
+    steps.push(...mixSeg(ctx, pool, 'final', 10, 'final'));
+    return steps;
+  };
+}
+
 export function makeLearnLevels(numStrings = 4): Level[] {
   const n = Math.max(4, Math.min(6, numStrings));
   const L = (l: Omit<Level, 'group' | 'items'>): Level => ({
@@ -207,5 +374,101 @@ export function makeLearnLevels(numStrings = 4): Level[] {
     ...(n >= 5 ? [L({ id: 'learn-a4', kind: 'lesson', stringIdx: 4, title: '5th string: sharps & flats', desc: '', plan: accidentalsPlan(4), passRate: LESSON_PASS })] : []),
     ...(n >= 6 ? [L({ id: 'learn-a5', kind: 'lesson', stringIdx: 5, title: '6th string: sharps & flats', desc: '', plan: accidentalsPlan(5), passRate: LESSON_PASS })] : []),
     L({ id: 'learn-all', kind: 'lesson', title: 'Every note, every string', desc: 'Final mix of the whole neck', plan: mixPlan(n, 24, () => true), passRate: LESSON_PASS }),
+    L({
+      id: 'learn-c-major',
+      kind: 'lesson',
+      title: 'C Major Scale (Ionian)',
+      desc: 'C D E F G A B C \u00b7 1-octave box',
+      plan: scaleBoxPlan('C Major', 0, [0, 2, 4, 5, 7, 9, 11, 12], ['Root', '2nd', '3rd', '4th', '5th', '6th', '7th', 'Octave'], 3),
+      passRate: LESSON_PASS,
+    }),
+    L({
+      id: 'learn-a-minor',
+      kind: 'lesson',
+      title: 'A Natural Minor Scale (Aeolian)',
+      desc: 'A B C D E F G A \u00b7 relative minor',
+      plan: scaleBoxPlan('A Minor', 9, [0, 2, 3, 5, 7, 8, 10, 12], ['Root', '2nd', '♭3rd', '4th', '5th', '♭6th', '♭7th', 'Octave'], 5),
+      passRate: LESSON_PASS,
+    }),
+    L({
+      id: 'learn-a-min-pent',
+      kind: 'lesson',
+      title: 'A Minor Pentatonic Box',
+      desc: 'A C D E G A \u00b7 classic 5-note box',
+      plan: scaleBoxPlan('A Min Pent', 9, [0, 3, 5, 7, 10, 12], ['Root', '♭3rd', '4th', '5th', '♭7th', 'Octave'], 5),
+      passRate: LESSON_PASS,
+    }),
+    L({
+      id: 'learn-c-maj-pent',
+      kind: 'lesson',
+      title: 'C Major Pentatonic',
+      desc: 'C D E G A C \u00b7 bright 5-note box',
+      plan: scaleBoxPlan('C Maj Pent', 0, [0, 2, 4, 7, 9, 12], ['Root', '2nd', '3rd', '5th', '6th', 'Octave'], 3),
+      passRate: LESSON_PASS,
+    }),
+    L({
+      id: 'learn-triads-cfga',
+      kind: 'lesson',
+      title: 'Major & Minor Triads (C, F, G, Am)',
+      desc: 'Root, 3rd & 5th chord tones',
+      plan: chordSetPlan([
+        { label: 'C Major', rootPc: 0, intervals: [0, 4, 7], toneLabels: ['Root', '3rd', '5th'], preferFret: 3 },
+        { label: 'F Major', rootPc: 5, intervals: [0, 4, 7], toneLabels: ['Root', '3rd', '5th'], preferFret: 1 },
+        { label: 'G Major', rootPc: 7, intervals: [0, 4, 7], toneLabels: ['Root', '3rd', '5th'], preferFret: 3 },
+        { label: 'A Minor', rootPc: 9, intervals: [0, 3, 7], toneLabels: ['Root', '♭3rd', '5th'], preferFret: 5 },
+      ]),
+      passRate: LESSON_PASS,
+    }),
+    L({
+      id: 'learn-prog-pop',
+      kind: 'lesson',
+      title: 'Chord Progression: I\u2013V\u2013vi\u2013IV (C\u2013G\u2013Am\u2013F)',
+      desc: 'Pop progression chord tones',
+      plan: chordSetPlan([
+        { label: 'I \u00b7 C Major', rootPc: 0, intervals: [0, 4, 7], toneLabels: ['Root', '3rd', '5th'], preferFret: 3 },
+        { label: 'V \u00b7 G Major', rootPc: 7, intervals: [0, 4, 7], toneLabels: ['Root', '3rd', '5th'], preferFret: 3 },
+        { label: 'vi \u00b7 A Minor', rootPc: 9, intervals: [0, 3, 7], toneLabels: ['Root', '♭3rd', '5th'], preferFret: 5 },
+        { label: 'IV \u00b7 F Major', rootPc: 5, intervals: [0, 4, 7], toneLabels: ['Root', '3rd', '5th'], preferFret: 1 },
+      ]),
+      passRate: LESSON_PASS,
+    }),
+    L({
+      id: 'learn-prog-blues',
+      kind: 'lesson',
+      title: 'Chord Progression: 12-Bar Blues (E\u2013A\u2013B7)',
+      desc: 'I\u2013IV\u2013V blues roots & 7ths',
+      plan: chordSetPlan([
+        { label: 'I \u00b7 E7', rootPc: 4, intervals: [0, 4, 7, 10], toneLabels: ['Root', '3rd', '5th', '♭7th'], preferFret: 0 },
+        { label: 'IV \u00b7 A7', rootPc: 9, intervals: [0, 4, 7, 10], toneLabels: ['Root', '3rd', '5th', '♭7th'], preferFret: 0 },
+        { label: 'I \u00b7 E7', rootPc: 4, intervals: [0, 4, 7, 10], toneLabels: ['Root', '3rd', '5th', '♭7th'], preferFret: 0 },
+        { label: 'V \u00b7 B7', rootPc: 11, intervals: [0, 4, 7, 10], toneLabels: ['Root', '3rd', '5th', '♭7th'], preferFret: 2 },
+        { label: 'IV \u00b7 A7', rootPc: 9, intervals: [0, 4, 7, 10], toneLabels: ['Root', '3rd', '5th', '♭7th'], preferFret: 0 },
+        { label: 'I \u00b7 E7', rootPc: 4, intervals: [0, 4, 7, 10], toneLabels: ['Root', '3rd', '5th', '♭7th'], preferFret: 0 },
+      ]),
+      passRate: LESSON_PASS,
+    }),
+    L({
+      id: 'learn-modes',
+      kind: 'lesson',
+      title: 'Modes: Dorian & Mixolydian',
+      desc: 'D Dorian (nat 6th) & G Mixolydian (♭7th)',
+      plan: modesComparePlan([
+        {
+          label: 'D Dorian',
+          rootPc: 2,
+          semitones: [0, 2, 3, 5, 7, 9, 10, 12],
+          degreeLabels: ['Root', '2nd', '♭3rd', '4th', '5th', 'Nat 6th', '♭7th', 'Octave'],
+          preferFret: 5,
+        },
+        {
+          label: 'G Mixolydian',
+          rootPc: 7,
+          semitones: [0, 2, 4, 5, 7, 9, 10, 12],
+          degreeLabels: ['Root', '2nd', '3rd', '4th', '5th', '6th', '♭7th', 'Octave'],
+          preferFret: 3,
+        },
+      ]),
+      passRate: LESSON_PASS,
+    }),
   ];
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { getLevels, LEVELS } from './levels';
 import { cellStatus, cellStrength, newCell, reviewCell, cellPriority, type Cell } from './cells';
-import { getTuning } from '../music/fretboard';
-import { isNatural } from '../music/notes';
+import { getTuning, TUNINGS } from '../music/fretboard';
+import { isNatural, pitchClass } from '../music/notes';
 import type { PlanCtx } from './lessons';
 
 const tuning = getTuning('bass4-standard');
@@ -101,6 +101,63 @@ describe('lesson plans', () => {
     }
     for (const lv of l6.filter((l) => l.group !== 'learn' || l.kind === 'primer')) {
       expect(lv.relaxedTiming).toBeFalsy();
+    }
+  });
+
+  it('orders THEORY drills strictly from easiest to hardest', () => {
+    const theoryIds = LEVELS.filter((l) => l.group === 'theory').map((l) => l.id);
+    expect(theoryIds).toEqual([
+      'fifth',
+      'major-triad',
+      'minor-triad',
+      'minor-pent',
+      'major-scale',
+      'minor-scale',
+      'arp7',
+      'modes',
+    ]);
+  });
+
+  it('builds playable 0..12 fret musical LEARN lessons across all 8 instrument tunings', () => {
+    const newIds = [
+      'learn-c-major',
+      'learn-a-minor',
+      'learn-a-min-pent',
+      'learn-c-maj-pent',
+      'learn-triads-cfga',
+      'learn-prog-pop',
+      'learn-prog-blues',
+      'learn-modes',
+    ];
+    for (const t of TUNINGS) {
+      const levels = getLevels(t.strings.length);
+      const tCtx: PlanCtx = { tuning: t, cells: {}, acc: 'sharp', now: Date.now() };
+      for (const id of newIds) {
+        const lv = levels.find((l) => l.id === id);
+        expect(lv, `${id} missing for ${t.id}`).toBeDefined();
+        expect(lv!.group).toBe('learn');
+        expect(lv!.relaxedTiming).toBe(true);
+        const steps = lv!.plan!(tCtx);
+        expect(steps.length).toBeGreaterThan(0);
+        expect(steps.some((s) => s.kind === 'intro')).toBe(true);
+        expect(steps.some((s) => s.kind === 'final')).toBe(true);
+        for (const s of steps) {
+          expect(s.position.string).toBeGreaterThanOrEqual(0);
+          expect(s.position.string).toBeLessThan(t.strings.length);
+          expect(s.position.fret).toBeGreaterThanOrEqual(0);
+          expect(s.position.fret).toBeLessThanOrEqual(12);
+          expect(s.midi).toBe(t.strings[s.position.string] + s.position.fret);
+          expect(pitchClass(s.midi)).toBe(s.pc);
+        }
+      }
+      const cMajIntro = levels.find((l) => l.id === 'learn-c-major')!.plan!(tCtx)
+        .filter((s) => s.kind === 'intro')
+        .map((s) => s.pc);
+      expect(cMajIntro).toEqual([0, 2, 4, 5, 7, 9, 11, 0]);
+      const aPentIntro = levels.find((l) => l.id === 'learn-a-min-pent')!.plan!(tCtx)
+        .filter((s) => s.kind === 'intro')
+        .map((s) => s.pc);
+      expect(aPentIntro).toEqual([9, 0, 2, 4, 7, 9]);
     }
   });
 });

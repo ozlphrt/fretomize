@@ -80,14 +80,14 @@ const DRILLS: Level[] = [
   { id: 'fifth', title: 'Fifths', desc: 'Find the fifth above a root', items: 10, make: offsetItem('Fifth', 7) },
   { id: 'major-triad', title: 'Major triads', desc: 'Root, 3rd, 5th', items: 4, make: patternItem('major triad', CHORDS['major triad']) },
   { id: 'minor-triad', title: 'Minor triads', desc: 'Root, ♭3rd, 5th', items: 4, make: patternItem('minor triad', CHORDS['minor triad']) },
+  { id: 'minor-pent', title: 'Minor pentatonic', desc: '5 notes', items: 3, make: patternItem('minor pentatonic', SCALES['minor pentatonic']) },
+  { id: 'major-scale', title: 'Major scale', desc: '7 notes', items: 2, make: patternItem('major scale', SCALES['major scale']) },
+  { id: 'minor-scale', title: 'Natural minor scale', desc: '7 notes', items: 2, make: patternItem('natural minor scale', SCALES['natural minor scale']) },
   { id: 'arp7', title: '7th arpeggios', desc: 'Dominant, major and minor 7ths', items: 4, make: (acc) => pick([
     patternItem('dominant 7th arpeggio', CHORDS['dominant 7th arpeggio']),
     patternItem('major 7th arpeggio', CHORDS['major 7th arpeggio']),
     patternItem('minor 7th arpeggio', CHORDS['minor 7th arpeggio']),
   ])(acc) },
-  { id: 'major-scale', title: 'Major scale', desc: '7 notes', items: 2, make: patternItem('major scale', SCALES['major scale']) },
-  { id: 'minor-pent', title: 'Minor pentatonic', desc: '5 notes', items: 3, make: patternItem('minor pentatonic', SCALES['minor pentatonic']) },
-  { id: 'minor-scale', title: 'Natural minor scale', desc: '7 notes', items: 2, make: patternItem('natural minor scale', SCALES['natural minor scale']) },
   { id: 'modes', title: 'Modes & blues', desc: 'Dorian, Mixolydian, blues', items: 2, make: (acc) => pick(['dorian', 'mixolydian', 'blues scale']
     .map((n) => patternItem(n, SCALES[n])))(acc) },
 ];
