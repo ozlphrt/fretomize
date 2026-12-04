@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import {
+  formatSpokenCue,
+  formatVoiceLabel,
+  pickBestVoice,
+  pickCoachFeedback,
+  rankVoice,
+  spellNote,
+  spellNoteForSpeech,
+  spellString,
+} from './speech';
+
+describe('speech note & string spelling', () => {
+  it('spells naturals, sharps, and flats cleanly', () => {
+    expect(spellNote('E')).toBe('E');
+    expect(spellNote('F#')).toBe('F sharp');
+    expect(spellNote('Bb')).toBe('B flat');
+    expect(spellNote('Eb')).toBe('E flat');
+    expect(spellNote('E♭')).toBe('E flat');
+  });
+
+  it('prefixes A/A#/Ab with Note so English TTS does not say "uh"', () => {
+    expect(spellNoteForSpeech('A')).toBe('Note A');
+    expect(spellNoteForSpeech('A#')).toBe('Note A sharp');
+    expect(spellNoteForSpeech('Ab')).toBe('Note A flat');
+    expect(spellNoteForSpeech('F#')).toBe('F sharp');
+  });
+
+  it('normalizes 4/5/6-string bass and guitar string labels', () => {
+    expect(spellString('E')).toBe('E');
+    expect(spellString('LOW E')).toBe('low E');
+    expect(spellString('HIGH e')).toBe('high E');
+    expect(spellString('LOW Eb')).toBe('low E flat');
+    expect(spellString('HIGH eb')).toBe('high E flat');
+    expect(spellString('Db')).toBe('D flat');
+  });
+});
+
+describe('formatSpokenCue', () => {
+  it('speaks open and 12th-fret cues concisely for 4-string bass and 6-string guitar', () => {
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'E', fret: 0, isLesson: true })).toBe('E, open');
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'LOW E', fret: 0, isLesson: true })).toBe('E, low E, open');
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 0, isLesson: true })).toBe('E, high E, open');
+    expect(formatSpokenCue({ answer: 'A', stringLabel: 'A', fret: 12, isLesson: true })).toBe('Note A, fret 12');
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 12, isLesson: true })).toBe('E, high E, fret 12');
+  });
+
+  it('includes fret number only during intro steps and omits it during recall', () => {
+    expect(
+      formatSpokenCue({ answer: 'G', stringLabel: 'E', fret: 3, isIntro: true, isLesson: true }),
+    ).toBe('G, E string, fret 3');
+    expect(
+      formatSpokenCue({ answer: 'G', stringLabel: 'E', fret: 3, isIntro: false, isLesson: true }),
+    ).toBe('G, E string');
+  });
+
+  it('formats unpositioned practice notes cleanly', () => {
+    expect(formatSpokenCue({ answer: 'F#' })).toBe('Note F sharp');
+    expect(formatSpokenCue({ answer: 'A' })).toBe('Note A');
+    expect(formatSpokenCue({ answer: 'C#', focusStringLabel: 'G' })).toBe('C sharp, G string');
+  });
+
+  it('speaks theory prompts without spoiling the answer or fret', () => {
+    expect(
+      formatSpokenCue({
+        answer: 'E',
+        prompt: 'Fifth of A',
+        stringLabel: 'E',
+        fret: 0,
+        isLesson: false,
+      }),
+    ).toBe('Fifth of note A, E string');
+
+    expect(
+      formatSpokenCue({
+        answer: 'D',
+        prompt: 'Bb major: note 2/3',
+        isLesson: false,
+      }),
+    ).toBe('B flat major, note 2');
+
+    expect(
+      formatSpokenCue({
+        answer: 'A',
+        prompt: 'A (root)',
+        isLesson: false,
+      }),
+    ).toBe('Note A, root');
+  });
+});
+
+function fakeVoice(name: string, lang = 'en-US', localService = true): SpeechSynthesisVoice {
+  return {
+    voiceURI: name,
+    name,
+    lang,
+    localService,
+    default: false,
+  } as SpeechSynthesisVoice;
+}
+
+describe('voice ranking & formatting', () => {
+  it('prefers Google UK English first, then other neural/natural voices ahead of legacy SAPI voices', () => {
+    const ukFemale = fakeVoice('Google UK English Female', 'en-GB', false);
+    const ukMale = fakeVoice('Google UK English Male', 'en-GB', false);
+    const aria = fakeVoice('Microsoft Aria Online (Natural) - English (United States)', 'en-US', false);
+    const googleUs = fakeVoice('Google US English', 'en-US', false);
+    const samantha = fakeVoice('Samantha', 'en-US', true);
+    const david = fakeVoice('Microsoft David Desktop - English (United States)', 'en-US', true);
+    const espeak = fakeVoice('eSpeak English', 'en-US', true);
+
+    expect(rankVoice(ukFemale)).toBeGreaterThan(rankVoice(ukMale));
+    expect(rankVoice(ukMale)).toBeGreaterThan(rankVoice(aria));
+    expect(rankVoice(aria)).toBeGreaterThan(rankVoice(googleUs));
+    expect(rankVoice(googleUs)).toBeGreaterThan(rankVoice(samantha));
+    expect(rankVoice(samantha)).toBeGreaterThan(rankVoice(david));
+    expect(rankVoice(david)).toBeGreaterThan(rankVoice(espeak));
+    expect(rankVoice(fakeVoice('French', 'fr-FR', true))).toBe(-1);
+
+    expect(pickBestVoice([espeak, david, googleUs, ukMale, aria, ukFemale, samantha])?.name).toBe(ukFemale.name);
+    expect(pickBestVoice([espeak, david, googleUs, aria, samantha])?.name).toBe(aria.name);
+  });
+
+  it('honors an explicit preferredURI and cleans noisy voice labels', () => {
+    const david = fakeVoice('Microsoft David Desktop - English (United States)', 'en-US', true);
+    const aria = fakeVoice('Microsoft Aria Online (Natural) - English (United States)', 'en-US', false);
+
+    expect(pickBestVoice([david, aria], david.voiceURI)?.voiceURI).toBe(david.voiceURI);
+    expect(formatVoiceLabel(aria.name)).toBe('Microsoft Aria Online (Natural)');
+    expect(formatVoiceLabel(david.name)).toBe('Microsoft David');
+  });
+});
+
+describe('pickCoachFeedback', () => {
+  it('stays quiet on ordinary steps and speaks at adaptive stage switches, streaks, and completion', () => {
+    expect(pickCoachFeedback({ streak: 1, missStreak: 0 })).toBeNull();
+    expect(pickCoachFeedback({ streak: 4, missStreak: 0 })).toBeNull();
+    expect(pickCoachFeedback({ streak: 0, missStreak: 2 })).toBeNull();
+
+    expect(pickCoachFeedback({ stageChange: 'groove', streak: 6, missStreak: 0 })).toMatch(/Bringing in the click/i);
+    expect(pickCoachFeedback({ stageChange: 'focus', streak: 0, missStreak: 2 })).toMatch(/Pausing the click/i);
+
+    expect(pickCoachFeedback({ streak: 5, missStreak: 0 })).toMatch(/Five clean hits/i);
+    expect(pickCoachFeedback({ streak: 10, missStreak: 0 })).toMatch(/ten in a row/i);
+    expect(pickCoachFeedback({ streak: 15, missStreak: 0 })).toMatch(/Fifteen clean hits/i);
+    expect(pickCoachFeedback({ streak: 0, missStreak: 3 })).toMatch(/Take a breath/i);
+
+    expect(pickCoachFeedback({ streak: 0, missStreak: 0, levelDone: { passed: true } })).toMatch(/Level complete/i);
+    expect(pickCoachFeedback({ streak: 0, missStreak: 0, levelDone: { passed: false } })).toMatch(/one more run/i);
+  });
+});

@@ -7624,21 +7624,33 @@ button.top-lvl-screen {
   gap: .4rem;
 }
 
-.module.console-drawer .metro-subhead .metro-sync-btn {
+.module.console-drawer .metro-subhead .subhead-actions {
+  display: flex;
+  align-items: center;
+  gap: .28rem;
   margin-left: auto;
-  padding: .16rem .5rem !important;
-  font-size: .62rem !important;
+}
+
+.module.console-drawer .metro-subhead .metro-sync-btn,
+.module.console-drawer .metro-subhead .voice-toggle-btn,
+.module.console-drawer .metro-subhead .metro-sound-btn {
+  margin-left: 0;
+  padding: .16rem .46rem !important;
+  font-size: .6rem !important;
   line-height: 1.1 !important;
   white-space: nowrap;
 }
 
-.module.console-drawer .metro-subhead .metro-sync-btn.syncing {
+.module.console-drawer .metro-subhead .metro-sync-btn.syncing,
+.module.console-drawer .metro-subhead .voice-toggle-btn.on {
   background: linear-gradient(180deg, rgba(255, 166, 58, .32), rgba(180, 95, 18, .28)) !important;
   border-color: rgba(255, 176, 72, .75) !important;
   color: #ffe2ac !important;
 }
 
-.module.console-drawer .metro-subhead .metro-sync-btn:disabled {
+.module.console-drawer .metro-subhead .metro-sync-btn:disabled,
+.module.console-drawer .metro-subhead .voice-toggle-btn:disabled,
+.module.console-drawer .metro-subhead .metro-sound-btn:disabled {
   opacity: .42;
   cursor: not-allowed;
 }
@@ -7848,4 +7860,284 @@ button.top-lvl-screen {
   flex-shrink: 0;
   color: #5eff9a;
   font-weight: 900;
+}
+
+/* ==========================================================================
+   Synth Console — Audio Deck (Voice + Subtitles + SFX) & Prominent Program Keys
+   ========================================================================== */
+
+.setup-audio-deck {
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+  padding-top: .45rem;
+  border-top: 1px solid rgba(255, 255, 255, .08);
+}
+
+.setup-voice-row {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+}
+
+.setup-voice-select,
+.setup-mini-select {
+  height: 2rem;
+  padding: 0 .5rem;
+  border-radius: .3rem;
+  background: #101010;
+  color: var(--amber);
+  border: 1px solid #353535;
+  box-shadow: inset 0 .12rem .3rem #000;
+  font-family: var(--mono);
+  font-size: .76rem;
+  font-weight: 700;
+  min-width: 0;
+}
+
+.setup-voice-select {
+  flex: 1 1 auto;
+}
+
+.setup-voice-test {
+  height: 2rem !important;
+  padding: 0 .72rem !important;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.setup-subtitle-box {
+  display: flex;
+  flex-direction: column;
+  gap: .18rem;
+  padding: .38rem .58rem;
+  border-radius: .34rem;
+  background: linear-gradient(180deg, #0b0907, #060504);
+  border: 1px solid #2b241c;
+  box-shadow: inset 0 .14rem .42rem #000;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+.setup-subtitle-box.speaking {
+  border-color: rgba(255, 176, 72, .75);
+  box-shadow:
+    inset 0 .14rem .42rem #000,
+    0 0 .7rem rgba(255, 166, 58, .22);
+}
+
+.setup-subtitle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  font-family: var(--mono);
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--silk-dim);
+}
+
+.setup-subtitle-voice {
+  color: rgba(255, 194, 112, .85);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-subtitle-box.speaking .setup-subtitle-voice {
+  color: #ffe2ac;
+}
+
+.setup-subtitle-text {
+  font-family: var(--mono);
+  font-size: .86rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #ffc872;
+  min-height: 1.15em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-sfx-row {
+  display: flex;
+  align-items: center;
+  gap: .48rem;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.setup-audio-deck .slide-inline {
+  flex: 0 0 auto;
+  gap: .36rem;
+}
+
+.setup-audio-deck .slide-inline .kunit-label {
+  font-size: .68rem;
+  letter-spacing: .08em;
+}
+
+.setup-mini-select {
+  flex: 1 1 0;
+  font-size: .72rem;
+}
+
+/* Prominent molded hardware keys for LEARN / PRACTICE / THEORY matching START DRILL */
+.drawer-program-bar .top-seg {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: .34rem !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  padding: .04rem 0 !important;
+}
+
+.module .drawer-program-bar .top-seg button {
+  font-family: var(--rounded) !important;
+  font-size: .78rem !important;
+  font-weight: 900 !important;
+  letter-spacing: .09em !important;
+  line-height: 1 !important;
+  padding: .38rem .22rem !important;
+  border-radius: .38rem !important;
+  border: .13rem solid #120900 !important;
+  background: linear-gradient(180deg, #5a4328 0%, #3a2917 58%, #24180c 100%) !important;
+  color: #ffd9a0 !important;
+  box-shadow:
+    0 0 .45rem rgba(255, 166, 45, .24),
+    inset 0 1px 1px rgba(255, 224, 170, .38),
+    inset 0 -.12rem .2rem rgba(0, 0, 0, .55),
+    0 .15rem .28rem #000 !important;
+  transition: transform .1s ease, box-shadow .15s ease, filter .15s ease;
+}
+
+.module .drawer-program-bar .top-seg button + button {
+  border-left: .13rem solid #120900 !important;
+}
+
+.module .drawer-program-bar .top-seg button:hover {
+  filter: brightness(1.12);
+  box-shadow:
+    0 0 .7rem rgba(255, 166, 45, .42),
+    inset 0 1px 1px rgba(255, 235, 195, .48),
+    inset 0 -.12rem .2rem rgba(0, 0, 0, .55),
+    0 .16rem .3rem #000 !important;
+}
+
+.module .drawer-program-bar .top-seg button.active {
+  background: radial-gradient(circle at 50% 30%, #fff6cf 0%, #ffbe4d 52%, #e67812 100%) !important;
+  color: #281100 !important;
+  font-weight: 900 !important;
+  box-shadow:
+    0 0 1.05rem rgba(255, 166, 45, .75),
+    0 0 .35rem rgba(255, 215, 120, .58),
+    inset 0 1px 1px rgba(255, 255, 255, .75),
+    inset 0 -.12rem .22rem rgba(90, 35, 0, .45),
+    0 .18rem .35rem #000 !important;
+}
+
+.module .drawer-program-bar .top-seg button:active {
+  transform: translateY(1px);
+}
+
+/* Smooth slide-over hardware control tray pulled from the left */
+@media (max-width: 899px) {
+  .console-drawer-tray:not(.open) {
+    display: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .rack.main-console {
+    grid-template-columns: 0rem minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) auto !important;
+    grid-template-areas:
+      "drawer console"
+      "sstrip sstrip" !important;
+    gap: .5rem 0rem !important;
+    transition:
+      grid-template-columns 340ms cubic-bezier(.22, 1, .36, 1),
+      column-gap 340ms cubic-bezier(.22, 1, .36, 1);
+  }
+
+  .rack.main-console.with-drawer {
+    grid-template-columns: 24.5rem minmax(0, 1fr) !important;
+    gap: .5rem .6rem !important;
+  }
+
+  .console-drawer-tray {
+    grid-area: drawer;
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    z-index: 30;
+  }
+
+  .console-drawer-tray.open.settled {
+    overflow: visible;
+  }
+
+  .console-drawer-tray > .module.console-drawer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 24.5rem;
+    margin: 0;
+    transform: translateX(-100%);
+    opacity: .12;
+    pointer-events: none;
+    transition:
+      transform 340ms cubic-bezier(.22, 1, .36, 1),
+      opacity 240ms ease,
+      box-shadow 340ms ease;
+  }
+
+  .console-drawer-tray.open > .module.console-drawer {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .1),
+      .55rem 0 1.5rem rgba(0, 0, 0, .6),
+      0 .6rem 1.4rem rgba(0, 0, 0, .65);
+  }
+}
+
+/* Compact vertical-sliders icon button for CONTROLS in the top bar */
+.topbar .transport button.hw-tab.icon-tab {
+  min-width: 2.35rem !important;
+  width: 2.35rem !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  border-color: rgba(255, 255, 255, .14) !important;
+  opacity: .86;
+}
+
+.topbar .transport button.hw-tab.icon-tab:hover,
+.topbar .transport button.hw-tab.icon-tab.active {
+  opacity: 1;
+}
+
+.sliders-icon {
+  width: 1.12rem;
+  height: 1.12rem;
+  stroke: currentColor;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  fill: #1b1b1b;
+  display: block;
+}
+
+.topbar .transport button.hw-tab.icon-tab.active .sliders-icon circle {
+  fill: #ffbe4d;
 }

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { engine } from '../audio/engine';
-import { metronome } from '../audio/metronome';
+import { MET_SOUNDS, metronome } from '../audio/metronome';
 import { runBeatSyncCalibration } from '../audio/beatSync';
 import { OnsetDetector } from '../audio/onset';
+import { playHit, playLevelComplete, playMiss, playReferenceNote, playStageChange } from '../audio/sfx';
+import { formatSpokenCue, pickCoachFeedback, speakCue, speechSupported, stopSpeech, subscribeVoices } from '../audio/speech';
 import { initialRhythmStage, nextAdaptiveStage, type RhythmStage } from '../drill/adaptive';
 import { buildLiveCoach, buildSessionPulse, ON_BEAT_TOL_MS, scoreAttempt, type AttemptResult, type LiveCoach, type ScoreFrame } from '../drill/scoring';
 import { isUnlocked, getLevels, type Level, type Step } from '../drill/levels';
@@ -44,6 +46,15 @@ export function Drill() {
   const free = settings.freeMode;
   const setFree = (v: boolean) => settings.set({ freeMode: v });
   const rackOpen = settings.rackOpen;
+  const [traySettled, setTraySettled] = useState(rackOpen);
+  useEffect(() => {
+    if (!rackOpen) {
+      setTraySettled(false);
+      return;
+    }
+    const t = window.setTimeout(() => setTraySettled(true), 360);
+    return () => window.clearTimeout(t);
+  }, [rackOpen]);
   const levels = getLevels(tuning.strings.length);
   const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'learn');
   const groupLevels = levels.filter((l) => l.group === group);
@@ -54,13 +65,16 @@ export function Drill() {
 
   const scoredRef = useRef<AttemptResult[]>([]);
   const prepTimerRef = useRef<number | null>(null);
+  const prepTokenRef = useRef(0);
   const startingRef = useRef(false);
   const spaceActionRef = useRef<() => void>(() => {});
   function clearPrepTimer() {
+    prepTokenRef.current += 1;
     if (prepTimerRef.current !== null) {
       window.clearTimeout(prepTimerRef.current);
       prepTimerRef.current = null;
     }
+    stopSpeech();
   }
   const [phase, setPhase] = useState<Phase>('idle');
   const [level, setLevel] = useState<Level | null>(null);
@@ -76,6 +90,7 @@ export function Drill() {
   const [metRunning, setMetRunning] = useState(false);
   const [liveVerdict, setLiveVerdict] = useState<'pass' | 'fail' | null>(null);
   const [adaptiveBanner, setAdaptiveBanner] = useState<{ text: string; tone: 'good' | 'neutral' } | null>(null);
+  const [coachHoldMs, setCoachHoldMs] = useState(0);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
 
@@ -86,6 +101,7 @@ export function Drill() {
     cards: {} as Record<number, Card>, cells: {} as Record<string, Cell>,
     limitMs: null as number | null, hinted: false, lesson: false,
     relaxedTiming: false, levelRelaxed: false, levelPassed: false, rhythmStage: 'focus' as RhythmStage,
+    streak: 0, missStreak: 0,
     seg: new Map<string, { n: number; pass: number }>(), log: [] as LogEntry[],
   });
 
@@ -94,6 +110,7 @@ export function Drill() {
 
   function beginStep(s: FlatStep) {
     clearPrepTimer();
+    setCoachHoldMs(0);
     const r = st.current;
     const cfg = useSettings.getState();
     r.pc = s.pc;
@@ -117,14 +134,49 @@ export function Drill() {
     setRemaining(1);
     setHint(s.kind === 'intro');
     setPhase('prep');
-    prepTimerRef.current = window.setTimeout(() => {
-      prepTimerRef.current = null;
-      if (st.current.phase !== 'prep') return;
+    const token = prepTokenRef.current;
+    const openListenGate = () => {
+      if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
+      st.current.onset = new OnsetDetector(onsetMinLevel(useSettings.getState().noiseFloor));
       st.current.promptT = performance.now();
       st.current.phase = 'listen';
       setRemaining(1);
       setPhase('listen');
-    }, PREP_MS);
+    };
+    if (cfg.refToneOn && s.kind === 'intro' && s.midi !== undefined) {
+      const refTuning = getTuning(cfg.tuningId);
+      playReferenceNote(s.midi, { isGuitar: refTuning.category === 'guitar', a4: cfg.a4 });
+    }
+    if (cfg.speakNotes && speechSupported()) {
+      const activeTuning = getTuning(cfg.tuningId);
+      const cueText = formatSpokenCue({
+        answer: s.answer,
+        prompt: s.prompt,
+        stringLabel: s.position ? stringDisplayName(activeTuning, s.position.string) : undefined,
+        fret: s.position?.fret,
+        isIntro: s.kind === 'intro',
+        isLesson: s.kind !== undefined,
+        focusStringLabel:
+          !s.position && cfg.stringFocus >= 0 && cfg.stringFocus < activeTuning.strings.length
+            ? stringDisplayName(activeTuning, cfg.stringFocus)
+            : undefined,
+      });
+      const minPrep = new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 650);
+      });
+      void Promise.all([minPrep, speakCue(cueText, { rate: 0.96, maxMs: 1850, voiceURI: cfg.voiceURI })]).then(() => {
+        if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
+        prepTimerRef.current = window.setTimeout(() => {
+          prepTimerRef.current = null;
+          openListenGate();
+        }, 140);
+      });
+    } else {
+      prepTimerRef.current = window.setTimeout(() => {
+        prepTimerRef.current = null;
+        openListenGate();
+      }, PREP_MS);
+    }
   }
 
   function finish(onsetT: number | null) {
@@ -178,9 +230,15 @@ export function Drill() {
     setLiveVerdict(null);
     setResult(res);
     setPhase('result');
+    if (cfg.sfxOn) {
+      if (res.pass) playHit(res.score >= 95, cfg.soundKit);
+      else playMiss(cfg.soundKit);
+    }
 
     if (s?.kind === 'intro') return;
     const clean = res.pass && !r.hinted;
+    r.streak = clean ? r.streak + 1 : 0;
+    r.missStreak = clean ? 0 : r.missStreak + 1;
     scoredRef.current = [...scoredRef.current, res];
     setScored(scoredRef.current);
     const adv = nextAdaptiveStage({
@@ -190,21 +248,49 @@ export function Drill() {
       metronomeOn: cfg.metronomeOn,
       history: scoredRef.current,
     });
-    if (adv.stage !== r.rhythmStage) {
-      r.rhythmStage = adv.stage;
-      r.relaxedTiming = r.levelRelaxed && !r.levelPassed && adv.stage === 'focus';
-      if (adv.stage === 'groove') {
-        metronome.start(cfg.bpm, cfg.metVolume);
-        setMetRunning(true);
+    const stageChange = adv.stage !== r.rhythmStage ? adv.stage : null;
+    const coachLine = cfg.speakNotes && speechSupported()
+      ? pickCoachFeedback({ stageChange, streak: r.streak, missStreak: r.missStreak })
+      : null;
+
+    if (stageChange) {
+      r.rhythmStage = stageChange;
+      r.relaxedTiming = r.levelRelaxed && !r.levelPassed && stageChange === 'focus';
+      if (stageChange === 'groove') {
         setAdaptiveBanner({ text: adv.banner!, tone: 'good' });
+        if (coachLine) {
+          setCoachHoldMs(3600);
+          const token = prepTokenRef.current;
+          void speakCue(coachLine, { rate: 0.96, maxMs: 2900, voiceURI: cfg.voiceURI }).then(() => {
+            if (prepTokenRef.current !== token || st.current.phase === 'idle' || st.current.phase === 'done' || st.current.rhythmStage !== 'groove') {
+              return;
+            }
+            metronome.start(cfg.bpm, cfg.metVolume, 4, cfg.metSound);
+            setMetRunning(true);
+          });
+        } else {
+          metronome.start(cfg.bpm, cfg.metVolume, 4, cfg.metSound);
+          setMetRunning(true);
+        }
       } else {
         metronome.stop();
         setMetRunning(false);
         setBeat(null);
         setAdaptiveBanner({ text: adv.banner!, tone: 'neutral' });
+        if (coachLine) {
+          setCoachHoldMs(3200);
+          void speakCue(coachLine, { rate: 0.96, maxMs: 2600, voiceURI: cfg.voiceURI });
+        }
       }
+      if (cfg.sfxOn) playStageChange(stageChange, cfg.soundKit);
     } else {
       setAdaptiveBanner(null);
+      if (coachLine) {
+        setCoachHoldMs(2800);
+        void speakCue(coachLine, { rate: 0.96, maxMs: 2300, voiceURI: cfg.voiceURI });
+      } else {
+        setCoachHoldMs(0);
+      }
     }
     r.log.push({ seg: s?.seg ?? '', kind: s?.kind, pass: clean });
     if (s?.seg) {
@@ -291,12 +377,13 @@ export function Drill() {
   }, []);
 
   useEffect(() => () => { syncAbortRef.current?.abort(); clearPrepTimer(); void engine.stop(); metronome.stop(); }, []);
+  useEffect(() => subscribeVoices(() => {}), []);
   useEffect(() => metronome.subscribe((n, accent) => {
     setMetRunning(metronome.running);
     setBeat((prev) => ({ n, accent, seq: (prev?.seq ?? 0) + 1 }));
   }), []);
 
-  const resultMs = result?.pass ? 1800 : 2800;
+  const resultMs = Math.max(result?.pass ? 1800 : 2800, coachHoldMs);
   useEffect(() => {
     if (phase !== 'result' || !settings.autoAdvance) return;
     const t = window.setTimeout(next, resultMs);
@@ -357,7 +444,7 @@ export function Drill() {
         metronomeOn: useSettings.getState().metronomeOn,
       });
       if (initStage === 'groove') {
-        metronome.start(settings.bpm, settings.metVolume);
+        metronome.start(settings.bpm, settings.metVolume, 4, useSettings.getState().metSound);
         setMetRunning(true);
       } else {
         metronome.stop();
@@ -374,6 +461,8 @@ export function Drill() {
       r.levelPassed = passed;
       r.rhythmStage = initStage;
       r.relaxedTiming = !!lv.relaxedTiming && !passed && initStage === 'focus';
+      r.streak = 0;
+      r.missStreak = 0;
 
       // Auto-resume if there's an unfinished snapshot for this exact level
       const snap = !forceFresh ? loadSession<FlatStep>() : null;
@@ -516,6 +605,17 @@ export function Drill() {
       setMetRunning(false);
       setBeat(null);
       setPhase('done');
+      if (useSettings.getState().sfxOn) playLevelComplete(passed, useSettings.getState().soundKit);
+      if (useSettings.getState().speakNotes && speechSupported()) {
+        const doneLine = pickCoachFeedback({ streak: 0, missStreak: 0, levelDone: { passed } });
+        if (doneLine) {
+          window.setTimeout(() => {
+            if (st.current.phase === 'done') {
+              void speakCue(doneLine, { rate: 0.96, maxMs: 2800, voiceURI: useSettings.getState().voiceURI });
+            }
+          }, 360);
+        }
+      }
       void engine.stop();
     } else {
       setIdx(idx + 1);
@@ -531,6 +631,9 @@ export function Drill() {
     else if (phase === 'prep' || phase === 'listen' || phase === 'collect') persist(steps, idx);
     st.current.phase = 'idle';
     st.current.liveVerdict = null;
+    st.current.streak = 0;
+    st.current.missStreak = 0;
+    setCoachHoldMs(0);
     setLiveVerdict(null);
     setAdaptiveBanner(null);
     void engine.stop();
@@ -901,18 +1004,55 @@ export function Drill() {
 
   return (
     <div className={`rack main-console ${rackOpen ? 'with-drawer' : ''}`}>
-      {rackOpen && (
+      <div
+        className={`console-drawer-tray ${rackOpen ? 'open' : ''} ${traySettled ? 'settled' : ''}`}
+        aria-hidden={!rackOpen}
+      >
         <section className="module p-session console-drawer">
           <div className="drawer-program-bar">
             <header>
               <span>PROGRAM</span>
-              <button className="quit-key" onClick={() => settings.set({ rackOpen: false })}>HIDE ▴</button>
+              <button className="quit-key" tabIndex={rackOpen ? 0 : -1} onClick={() => settings.set({ rackOpen: false })}>HIDE ◂</button>
             </header>
             <TopLevelBar />
           </div>
 
           <header className="metro-subhead">
             <span>SESSION</span>
+            <div className="subhead-actions">
+              <button
+                type="button"
+                className={`head-toggle voice-toggle-btn ${settings.speakNotes ? 'on' : ''}`}
+                aria-pressed={settings.speakNotes}
+                disabled={!speechSupported()}
+                title={
+                  speechSupported()
+                    ? 'Speak the target note name aloud before each step (mic stays muted while speaking)'
+                    : 'Speech synthesis is not supported in this browser'
+                }
+                onClick={() => {
+                  const nextOn = !settings.speakNotes;
+                  settings.set({ speakNotes: nextOn });
+                  if (!nextOn) stopSpeech();
+                  else if (!isRunning) void speakCue('Note A, open', { voiceURI: settings.voiceURI });
+                }}
+              >
+                {settings.speakNotes ? 'VOICE ON' : 'VOICE OFF'}
+              </button>
+              <button
+                type="button"
+                className={`head-toggle voice-toggle-btn ${settings.sfxOn ? 'on' : ''}`}
+                aria-pressed={settings.sfxOn}
+                title="Toggle musical hit, miss, and milestone sound effects"
+                onClick={() => {
+                  const nextOn = !settings.sfxOn;
+                  settings.set({ sfxOn: nextOn });
+                  if (nextOn && !isRunning) playHit(false, settings.soundKit);
+                }}
+              >
+                {settings.sfxOn ? 'SFX ON' : 'SFX OFF'}
+              </button>
+            </div>
           </header>
           <div className="kgrid session">
             <KnobSelect label="MODE" value={timed} onChange={(v) => settings.set({ timed: v })}
@@ -935,15 +1075,31 @@ export function Drill() {
           <div className="drawer-metro-bar">
             <header className="metro-subhead">
               <span>METRONOME</span>
-              <button
-                type="button"
-                className={`head-toggle metro-sync-btn ${syncStatus && !syncStatus.startsWith('SAVED') && syncStatus !== 'NO PLUCKS' ? 'syncing' : ''}`}
-                disabled={isRunning}
-                title="Measure and compensate your audio latency against 4 clicks"
-                onClick={() => void toggleBeatSync()}
-              >
-                {syncStatus ?? `SYNC ${settings.beatOffsetMs >= 0 ? '+' : ''}${settings.beatOffsetMs}ms`}
-              </button>
+              <div className="subhead-actions">
+                <button
+                  type="button"
+                  className="head-toggle metro-sound-btn"
+                  title={`Click timbre: ${MET_SOUNDS.find((m) => m.id === settings.metSound)?.label ?? 'Woodblock'} — click to cycle`}
+                  onClick={() => {
+                    const idxCur = MET_SOUNDS.findIndex((m) => m.id === settings.metSound);
+                    const nextSound = MET_SOUNDS[(idxCur + 1) % MET_SOUNDS.length].id;
+                    settings.set({ metSound: nextSound });
+                    metronome.setSound(nextSound);
+                    if (!isRunning) metronome.preview(nextSound, settings.metVolume);
+                  }}
+                >
+                  {MET_SOUNDS.find((m) => m.id === settings.metSound)?.short ?? 'WOOD'}
+                </button>
+                <button
+                  type="button"
+                  className={`head-toggle metro-sync-btn ${syncStatus && !syncStatus.startsWith('SAVED') && syncStatus !== 'NO PLUCKS' ? 'syncing' : ''}`}
+                  disabled={isRunning}
+                  title="Measure and compensate your audio latency against 4 clicks"
+                  onClick={() => void toggleBeatSync()}
+                >
+                  {syncStatus ?? `SYNC ${settings.beatOffsetMs >= 0 ? '+' : ''}${settings.beatOffsetMs}ms`}
+                </button>
+              </div>
             </header>
 
             <div className="kgrid session metro-grid-2row">
@@ -957,7 +1113,7 @@ export function Drill() {
                   settings.set({ metronomeOn: v });
                   if (isRunning) {
                     if (v) {
-                      metronome.start(settings.bpm, settings.metVolume);
+                      metronome.start(settings.bpm, settings.metVolume, 4, settings.metSound);
                       setMetRunning(true);
                     } else {
                       metronome.stop();
@@ -979,7 +1135,7 @@ export function Drill() {
                         setMetRunning(false);
                         setBeat(null);
                       } else {
-                        metronome.start(settings.bpm, settings.metVolume);
+                        metronome.start(settings.bpm, settings.metVolume, 4, settings.metSound);
                         setMetRunning(true);
                       }
                     }}
@@ -999,7 +1155,7 @@ export function Drill() {
                         setMetRunning(false);
                         setBeat(null);
                       } else {
-                        metronome.start(settings.bpm, settings.metVolume);
+                        metronome.start(settings.bpm, settings.metVolume, 4, settings.metSound);
                         setMetRunning(true);
                       }
                     }}
@@ -1031,7 +1187,7 @@ export function Drill() {
             </div>
           </div>
         </section>
-      )}
+      </div>
 
       <section className="module p-live-console">
         <header className="live-head">

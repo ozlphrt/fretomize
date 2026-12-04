@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Accidental } from '../music/notes';
 import { getTuning } from '../music/fretboard';
+import type { SoundKit } from '../audio/sfx';
+import type { MetSound } from '../audio/metronome';
 
 const tpKey = (userId: string, tuningId: string) => `${userId}::${tuningId}`;
 
@@ -49,6 +51,18 @@ interface SettingsState {
   latencyMs: number;
   /** Audio round-trip offset (ms) subtracted before scoring metronome beat alignment. */
   beatOffsetMs: number;
+  /** Speak target note cues aloud via Web Speech Synthesis during prep. */
+  speakNotes: boolean;
+  /** Preferred SpeechSynthesisVoice URI ('' = Auto best natural English voice). */
+  voiceURI: string;
+  /** Play musical hit/miss/stage feedback sounds. */
+  sfxOn: boolean;
+  /** Play warm reference string tone on NEW NOTE intro steps. */
+  refToneOn: boolean;
+  /** Musical feedback sound kit. */
+  soundKit: SoundKit;
+  /** Metronome click sound timbre. */
+  metSound: MetSound;
   /** Measured RMS noise floor; onset threshold is derived from it. */
   noiseFloor: number;
   /** Local multi-user profiles (username only, no auth needed) */
@@ -94,6 +108,12 @@ export const useSettings = create<SettingsState>()(
       maxFret: 12,
       latencyMs: 0,
       beatOffsetMs: 55,
+      speakNotes: true,
+      voiceURI: '',
+      sfxOn: true,
+      refToneOn: true,
+      soundKit: 'studio' as SoundKit,
+      metSound: 'woodblock' as MetSound,
       noiseFloor: 0.005,
       users: [DEFAULT_USER],
       activeUserId: 'default',
@@ -242,6 +262,7 @@ export const useSettings = create<SettingsState>()(
         return {
           ...current,
           ...p,
+          speakNotes: p.soundKit === undefined ? true : (p.speakNotes ?? current.speakNotes),
           users,
           activeUserId,
           tuningId,

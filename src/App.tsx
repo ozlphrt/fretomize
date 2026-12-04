@@ -22,6 +22,11 @@ export default function App() {
     }
   };
 
+  const openPlayer = () => {
+    setModal(null);
+    useSettings.getState().set({ rackOpen: false });
+  };
+
   const toggleModal = (id: Exclude<ModalId, null>) => {
     setModal((cur) => (cur === id ? null : id));
   };
@@ -93,20 +98,37 @@ export default function App() {
         </div>
         <div className="transport">
           <button
-            className={`hw-tab ${modal === null && rackOpen ? 'active' : ''}`}
+            data-tab="controls"
+            className={`hw-tab icon-tab ${modal === null && rackOpen ? 'active' : ''}`}
+            aria-label="Controls"
             aria-expanded={modal === null && rackOpen}
             onClick={toggleRack}
-            title="Expand or collapse SESSION & METRONOME controls"
+            title="Slide SESSION & METRONOME controls in or out"
           >
-            CONTROLS {modal === null && rackOpen ? '▴' : '▾'}
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="sliders-icon">
+              <line x1="5" y1="4" x2="5" y2="20" />
+              <line x1="12" y1="4" x2="12" y2="20" />
+              <line x1="19" y1="4" x2="19" y2="20" />
+              <circle cx="5" cy="9" r="2.3" />
+              <circle cx="12" cy="15" r="2.3" />
+              <circle cx="19" cy="8" r="2.3" />
+            </svg>
           </button>
-          <button className={`hw-tab ${modal === 'tuner' ? 'active' : ''}`} onClick={() => toggleModal('tuner')}>
+          <button
+            data-tab="player"
+            className={`hw-tab ${modal === null && !rackOpen ? 'active' : ''}`}
+            onClick={openPlayer}
+            title="Show clean playing console without the control tray"
+          >
+            PLAYER
+          </button>
+          <button data-tab="tuner" className={`hw-tab ${modal === 'tuner' ? 'active' : ''}`} onClick={() => toggleModal('tuner')}>
             TUNER
           </button>
-          <button className={`hw-tab ${modal === 'progress' ? 'active' : ''}`} onClick={() => toggleModal('progress')}>
+          <button data-tab="map" className={`hw-tab ${modal === 'progress' ? 'active' : ''}`} onClick={() => toggleModal('progress')}>
             MAP
           </button>
-          <button className={`hw-tab ${modal === 'settings' ? 'active' : ''}`} onClick={() => toggleModal('settings')}>
+          <button data-tab="setup" className={`hw-tab ${modal === 'settings' ? 'active' : ''}`} onClick={() => toggleModal('settings')}>
             SETUP
           </button>
         </div>

@@ -23,6 +23,15 @@ export function computeBeatOffset(
   return off;
 }
 
+export type MetSound = 'woodblock' | 'rimshot' | 'hihat' | 'beep';
+
+export const MET_SOUNDS: { id: MetSound; label: string; short: string }[] = [
+  { id: 'woodblock', label: 'Woodblock', short: 'WOOD' },
+  { id: 'rimshot', label: 'Rimshot', short: 'RIM' },
+  { id: 'hihat', label: 'Hi-Hat', short: 'HAT' },
+  { id: 'beep', label: 'Digital Beep', short: 'BEEP' },
+];
+
 /**
  * Metronome with a look-ahead scheduler (precise clicks regardless of UI jank).
  * Beat times are also exposed on the performance.now() clock so the drill can
@@ -36,18 +45,23 @@ export class Metronome {
   private bpm = 90;
   private volume = 0.5;
   private beatsPerBar = 4;
+  private sound: MetSound = 'woodblock';
+  private noiseBuf: AudioBuffer | null = null;
+  private previewCtx: AudioContext | null = null;
   private beats: number[] = []; // recent beat times, performance.now() clock
   private listeners = new Set<(beat: number, accent: boolean) => void>();
 
   get running() { return this.ctx !== null; }
 
-  start(bpm: number, volume: number, beatsPerBar = 4) {
+  start(bpm: number, volume: number, beatsPerBar = 4, sound?: MetSound) {
     this.stop();
     this.bpm = bpm;
     this.volume = volume;
     this.beatsPerBar = beatsPerBar;
+    if (sound) this.sound = sound;
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     void this.ctx.resume();
+    this.noiseBuf = null;
     this.beatIndex = 0;
     this.beats = [];
     this.nextBeatAudio = this.ctx.currentTime + 0.1;
@@ -57,6 +71,28 @@ export class Metronome {
 
   setBpm(bpm: number) { this.bpm = bpm; }
   setVolume(v: number) { this.volume = v; }
+  setSound(sound: MetSound) { this.sound = sound; }
+
+  /** Audition a single accented click without starting the loop. */
+  preview(sound: MetSound, volume = 0.65) {
+    if (typeof window === 'undefined') return;
+    this.sound = sound;
+    if (this.ctx) {
+      this.synthClick(this.ctx, this.ctx.currentTime + 0.01, true, sound, volume);
+      return;
+    }
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    try {
+      if (!this.previewCtx || this.previewCtx.state === 'closed') {
+        this.previewCtx = new AC({ latencyHint: 'interactive' });
+      }
+      if (this.previewCtx.state === 'suspended') void this.previewCtx.resume();
+      this.synthClick(this.previewCtx, this.previewCtx.currentTime + 0.01, true, sound, volume);
+    } catch {
+      // ignore preview audio errors
+    }
+  }
 
   private schedule() {
     const ctx = this.ctx;
@@ -84,11 +120,81 @@ export class Metronome {
 
   private click(when: number, accent: boolean) {
     const ctx = this.ctx!;
+    this.synthClick(ctx, when, accent, this.sound, this.volume);
+  }
+
+  private synthClick(ctx: AudioContext, when: number, accent: boolean, sound: MetSound, volume: number) {
+    const peak = volume * (accent ? 0.54 : 0.36);
+
+    const playNoise = (filterType: BiquadFilterType, freqHz: number, dur: number, level: number) => {
+      const len = Math.max(256, Math.floor(ctx.sampleRate * 0.04));
+      if (!this.noiseBuf || this.noiseBuf.sampleRate !== ctx.sampleRate) {
+        const b = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = b.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+        this.noiseBuf = b;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = ctx.createBiquadFilter();
+      filt.type = filterType;
+      filt.frequency.setValueAtTime(freqHz, when);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.max(0.0002, level), when);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      src.connect(filt).connect(gain).connect(ctx.destination);
+      src.start(when);
+      src.stop(when + dur + 0.01);
+    };
+
+    if (sound === 'hihat') {
+      // Closed studio hi-hat: crisp high-passed noise safely above 7kHz
+      playNoise('highpass', accent ? 6800 : 7600, accent ? 0.032 : 0.02, peak * 1.15);
+      return;
+    }
+
+    if (sound === 'rimshot') {
+      // Tight rimshot: snappy high-passed crack + short woody body >1.9kHz
+      playNoise('highpass', 2800, 0.018, peak * 0.72);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(accent ? 2450 : 1980, when);
+      osc.frequency.exponentialRampToValueAtTime(accent ? 1650 : 1550, when + 0.018);
+      gain.gain.setValueAtTime(0.0001, when);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * 0.8), when + 0.0015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.022);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(when);
+      osc.stop(when + 0.03);
+      return;
+    }
+
+    if (sound === 'woodblock') {
+      // Warm resonant woodblock: dual pitched sine partials >1.7kHz + subtle knock
+      playNoise('bandpass', 2600, 0.006, peak * 0.3);
+      const f1 = accent ? 2350 : 1780;
+      [1, 1.48].forEach((mult, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f1 * mult, when);
+        const p = idx === 0 ? peak * 0.92 : peak * 0.34;
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, p), when + 0.002);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + (idx === 0 ? 0.026 : 0.016));
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(when);
+        osc.stop(when + 0.032);
+      });
+      return;
+    }
+
+    // 'beep': clean high-frequency digital sine pulse
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.value = accent ? 3000 : 2200; // well above bass range (and above the analysis low-pass)
-    const peak = this.volume * (accent ? 0.5 : 0.35);
+    osc.frequency.value = accent ? 3000 : 2200; // well above bass/guitar range
     gain.gain.setValueAtTime(0.0001, when);
     gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), when + 0.002);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.03);

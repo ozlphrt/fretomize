@@ -1,23 +1,66 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioEngine, engine } from '../audio/engine';
 import { runBeatSyncCalibration } from '../audio/beatSync';
+import { MET_SOUNDS, metronome, type MetSound } from '../audio/metronome';
 import { OnsetDetector } from '../audio/onset';
+import { playHit, playReferenceNote, SOUND_KITS, type SoundKit } from '../audio/sfx';
+import {
+  listEnglishVoices,
+  resolveVoiceLabel,
+  speakCue,
+  speechSupported,
+  stopSpeech,
+  subscribeVoices,
+  type VoiceOption,
+} from '../audio/speech';
 import { onsetMinLevel, useSettings } from '../store/settings';
-import { TUNINGS } from '../music/fretboard';
+import { getTuning, TUNINGS } from '../music/fretboard';
 import { LedBar } from './Leds';
 import { exportBackup, importBackup } from '../store/backup';
-import { KnobNumber, KnobSelect } from './Knob';
+import { KnobNumber, KnobSelect, Toggle } from './Knob';
 
 type Cal = 'idle' | 'noise' | 'latency-wait' | 'latency-go' | 'sync' | 'done';
+
+const VOICE_SAMPLES = [
+  'F sharp, A string',
+  'B flat, D string',
+  'Note A, open',
+  'C sharp, G string, fret 6',
+  'E, low E, fret 12',
+];
 
 export function Settings() {
   const s = useSettings();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [voices, setVoices] = useState<VoiceOption[]>(() => listEnglishVoices());
+  const [sampleIdx, setSampleIdx] = useState(0);
+  const [subtitle, setSubtitle] = useState('');
+  const [spokenVoice, setSpokenVoice] = useState(() => resolveVoiceLabel(useSettings.getState().voiceURI));
+  const [speaking, setSpeaking] = useState(false);
   const [cal, setCal] = useState<Cal>('idle');
   const [msg, setMsg] = useState('');
   const [level, setLevel] = useState(0);
   const cancel = useRef(false);
   const syncAbortRef = useRef<AbortController | null>(null);
+  const previewTokenRef = useRef(0);
+
+  useEffect(() => {
+    const update = () => {
+      setVoices(listEnglishVoices());
+      setSpokenVoice(resolveVoiceLabel(useSettings.getState().voiceURI));
+    };
+    update();
+    return subscribeVoices(update);
+  }, []);
+
+  async function previewVoice(phrase: string, uri = s.voiceURI) {
+    const tok = ++previewTokenRef.current;
+    setSubtitle(phrase);
+    setSpokenVoice(resolveVoiceLabel(uri));
+    setSpeaking(true);
+    await speakCue(phrase, { voiceURI: uri });
+    if (previewTokenRef.current === tok) setSpeaking(false);
+  }
 
   async function refreshDevices() {
     try {
@@ -183,6 +226,134 @@ export function Settings() {
             onChange={(v) => s.set({ accidental: v })}
             options={[{ value: 'sharp' as const, label: 'Sharps' }, { value: 'flat' as const, label: 'Flats' }]}
           />
+        </div>
+
+        <div className="setup-audio-deck">
+          <div className="setup-voice-row">
+            <Toggle
+              inline
+              label="SPEAK NOTES"
+              on={s.speakNotes}
+              onLabel="SPEAK ON"
+              offLabel="SPEAK OFF"
+              led
+              onChange={(v) => {
+                s.set({ speakNotes: v });
+                if (v) void previewVoice('Note A, open');
+                else {
+                  previewTokenRef.current += 1;
+                  setSpeaking(false);
+                  stopSpeech();
+                }
+              }}
+            />
+            <select
+              className="setup-voice-select"
+              aria-label="Voice"
+              value={s.voiceURI}
+              disabled={!speechSupported()}
+              onChange={(e) => {
+                const uri = e.target.value;
+                s.set({ voiceURI: uri });
+                const phrase = VOICE_SAMPLES[sampleIdx % VOICE_SAMPLES.length];
+                void previewVoice(phrase, uri);
+              }}
+            >
+              <option value="">Auto (Best Natural)</option>
+              {voices.map((v) => (
+                <option key={v.uri} value={v.uri}>
+                  {v.label} ({v.lang})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="head-key neutral setup-voice-test"
+              disabled={!speechSupported()}
+              onClick={() => {
+                const phrase = VOICE_SAMPLES[sampleIdx % VOICE_SAMPLES.length];
+                setSampleIdx((i) => (i + 1) % VOICE_SAMPLES.length);
+                void previewVoice(phrase);
+              }}
+            >
+              TEST VOICE
+            </button>
+          </div>
+
+          <div className={`setup-subtitle-box ${speaking ? 'speaking' : ''}`} role="status" aria-live="polite">
+            <div className="setup-subtitle-head">
+              <span>VOICE SUBTITLES</span>
+              <span className="setup-subtitle-voice">
+                {speaking ? `SPEAKING · ${spokenVoice}` : spokenVoice}
+              </span>
+            </div>
+            <div className="setup-subtitle-text">
+              {subtitle ? `“${subtitle}”` : 'Press TEST VOICE to hear a note cue and verify subtitles'}
+            </div>
+          </div>
+
+          <div className="setup-sfx-row">
+            <Toggle
+              inline
+              label="SOUND FX"
+              on={s.sfxOn}
+              onLabel="SFX ON"
+              offLabel="SFX OFF"
+              led
+              onChange={(v) => {
+                s.set({ sfxOn: v });
+                if (v) playHit(true, s.soundKit);
+              }}
+            />
+            <Toggle
+              inline
+              label="REF TONE"
+              on={s.refToneOn}
+              onLabel="TONE ON"
+              offLabel="TONE OFF"
+              led
+              onChange={(v) => {
+                s.set({ refToneOn: v });
+                if (v) {
+                  const t = getTuning(s.tuningId);
+                  playReferenceNote(t.strings[0], { isGuitar: t.category === 'guitar', a4: s.a4 });
+                }
+              }}
+            />
+            <select
+              className="setup-mini-select"
+              aria-label="Sound kit"
+              value={s.soundKit}
+              onChange={(e) => {
+                const kit = e.target.value as SoundKit;
+                s.set({ soundKit: kit });
+                playHit(true, kit);
+              }}
+            >
+              {SOUND_KITS.map((k) => (
+                <option key={k.id} value={k.id}>
+                  Kit: {k.label}
+                </option>
+              ))}
+            </select>
+            <select
+              className="setup-mini-select"
+              aria-label="Metronome click sound"
+              value={s.metSound}
+              onChange={(e) => {
+                const m = e.target.value as MetSound;
+                s.set({ metSound: m });
+                metronome.setSound(m);
+                metronome.preview(m, s.metVolume);
+              }}
+            >
+              {MET_SOUNDS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  Click: {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </section>
 
