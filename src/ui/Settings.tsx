@@ -155,7 +155,12 @@ export function Settings() {
         <div className="setup-field">
           <span className="kunit-label">INSTRUMENT / TUNING</span>
           <select value={s.tuningId} onChange={(e) => s.set({ tuningId: e.target.value })}>
-            {TUNINGS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            <optgroup label="Bass Guitars">
+              {TUNINGS.filter((t) => t.category === 'bass').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </optgroup>
+            <optgroup label="Electric / Acoustic Guitars">
+              {TUNINGS.filter((t) => t.category === 'guitar').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </optgroup>
           </select>
         </div>
 

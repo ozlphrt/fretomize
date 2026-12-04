@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type WheelEvent } from 'react';
 
 interface KnobProps {
   label: string;
@@ -12,6 +12,11 @@ interface KnobProps {
   ticks?: 'dense' | 'sparse';
   /** hide the VFD readout box (e.g. standalone volume knob) */
   compact?: boolean;
+  hostRef?: RefObject<HTMLDivElement | null>;
+  onScreenClick?: () => void;
+  hasMenu?: boolean;
+  menuOpen?: boolean;
+  menuNode?: ReactNode;
 }
 
 const MIN_ANGLE = -135;
@@ -22,7 +27,21 @@ const DRAG_PX_PER_STEP = 22;
  * Hardware parameter cell: silkscreen label above a recessed VFD readout box on the left
  * paired with a knurled analog rotary knob + radial dial ticks on the right.
  */
-export function Knob({ label, display, index, count, onChange, wrap = true, ticks = 'sparse', compact = false }: KnobProps) {
+export function Knob({
+  label,
+  display,
+  index,
+  count,
+  onChange,
+  wrap = true,
+  ticks = 'sparse',
+  compact = false,
+  hostRef,
+  onScreenClick,
+  hasMenu = false,
+  menuOpen = false,
+  menuNode,
+}: KnobProps) {
   const drag = useRef<{ x: number; start: number; moved: boolean } | null>(null);
   const angle = count > 1 ? MIN_ANGLE + ((MAX_ANGLE - MIN_ANGLE) * index) / (count - 1) : 0;
 
@@ -92,12 +111,27 @@ export function Knob({ label, display, index, count, onChange, wrap = true, tick
   }
 
   return (
-    <div className="kunit">
+    <div className="kunit" ref={hostRef}>
       <div className="kunit-left">
         <div className="kunit-label">{label}</div>
-        <div className="kunit-screen" onClick={() => step(1)} title="Click or turn knob to change">
-          {display.toUpperCase()}
+        <div
+          className={`kunit-screen ${hasMenu ? `has-menu ${menuOpen ? 'menu-open' : ''}` : ''}`}
+          role={hasMenu ? 'button' : undefined}
+          aria-haspopup={hasMenu ? 'listbox' : undefined}
+          aria-expanded={hasMenu ? menuOpen : undefined}
+          onClick={() => (onScreenClick ? onScreenClick() : step(1))}
+          title={hasMenu ? 'Click to choose from menu or turn knob' : 'Click or turn knob to change'}
+        >
+          {hasMenu ? (
+            <>
+              <span className="kunit-screen-val">{display.toUpperCase()}</span>
+              <span className="kunit-caret" aria-hidden="true">{menuOpen ? '▴' : '▾'}</span>
+            </>
+          ) : (
+            display.toUpperCase()
+          )}
         </div>
+        {menuNode}
       </div>
       <div
         className="knob-dial"
@@ -125,18 +159,89 @@ export function Knob({ label, display, index, count, onChange, wrap = true, tick
   );
 }
 
+interface SelectOption<T> {
+  value: T;
+  label: string;
+  group?: string;
+}
+
 interface SelectProps<T extends string | number | boolean> {
   label: string;
   value: T;
-  options: { value: T; label: string }[];
+  options: SelectOption<T>[];
   onChange: (v: T) => void;
   variant?: 'cap' | 'beak';
   legends?: string[];
   subLabel?: string;
+  menu?: boolean;
+  menuPlacement?: 'down' | 'up';
 }
 
-export function KnobSelect<T extends string | number | boolean>({ label, value, options, onChange }: SelectProps<T>) {
+export function KnobSelect<T extends string | number | boolean>({
+  label,
+  value,
+  options,
+  onChange,
+  menu = false,
+  menuPlacement = 'down',
+}: SelectProps<T>) {
   const index = Math.max(0, options.findIndex((o) => o.value === value));
+  const [open, setOpen] = useState(false);
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: globalThis.PointerEvent) => {
+      if (hostRef.current && !hostRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('pointerdown', onDocDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onDocDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const menuNode = menu && open ? (() => {
+    const hasGroups = options.some((o) => !!o.group);
+    const entries: { kind: 'group' | 'opt'; key: string; group?: string; opt?: SelectOption<T>; idx?: number }[] = [];
+    let lastGroup: string | undefined;
+    options.forEach((opt, i) => {
+      if (hasGroups && opt.group && opt.group !== lastGroup) {
+        lastGroup = opt.group;
+        entries.push({ kind: 'group', key: `g-${opt.group}`, group: opt.group });
+      }
+      entries.push({ kind: 'opt', key: `o-${i}`, opt, idx: i });
+    });
+    return (
+      <div className={`kunit-menu ${menuPlacement}`} role="listbox" aria-label={label}>
+        {entries.map((entry) =>
+          entry.kind === 'group' ? (
+            <div key={entry.key} className="kunit-menu-group">{entry.group}</div>
+          ) : (
+            <button
+              key={entry.key}
+              type="button"
+              role="option"
+              aria-selected={entry.idx === index}
+              className={`kunit-menu-item ${entry.idx === index ? 'sel' : ''}`}
+              onClick={() => {
+                onChange(entry.opt!.value);
+                setOpen(false);
+              }}
+            >
+              <span className="kunit-menu-lbl">{entry.opt!.label}</span>
+              {entry.idx === index && <span className="kunit-menu-chk">✓</span>}
+            </button>
+          ),
+        )}
+      </div>
+    );
+  })() : null;
+
   return (
     <Knob
       label={label}
@@ -145,6 +250,11 @@ export function KnobSelect<T extends string | number | boolean>({ label, value, 
       count={options.length}
       ticks={options.length > 5 ? 'dense' : 'sparse'}
       onChange={(i) => onChange(options[i].value)}
+      hostRef={menu ? hostRef : undefined}
+      hasMenu={menu}
+      menuOpen={menu && open}
+      onScreenClick={menu ? () => setOpen((v) => !v) : undefined}
+      menuNode={menuNode}
     />
   );
 }

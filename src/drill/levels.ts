@@ -30,6 +30,8 @@ export interface Level {
   passRate?: number;
   /** lesson focused on this string index (for display) */
   stringIdx?: number;
+  /** focus on finding notes without metronome click or countdown timeout (speed still recorded) */
+  relaxedTiming?: boolean;
 }
 
 export type Chooser = (pool: number[]) => number;
@@ -90,17 +92,34 @@ const DRILLS: Level[] = [
     .map((n) => patternItem(n, SCALES[n])))(acc) },
 ];
 
-export const LEVELS: Level[] = [
-  ...makeLearnLevels(),
+const SHARED_DRILLS: Level[] = [
   { id: 'focus', kind: 'lesson', group: 'practice', title: 'Focus: my weakest notes', desc: 'Smart review of the notes you need most', items: 0, plan: focusPlan, passRate: 0.85 },
   ...DRILLS.map((l): Level => ({ ...l, kind: 'drill', group: PRACTICE_IDS.has(l.id) ? 'practice' : 'theory' })),
 ];
 
+const LEVEL_CACHE = new Map<number, Level[]>();
+
+export function getLevels(numStrings = 4): Level[] {
+  const n = Math.max(4, Math.min(6, numStrings));
+  let cached = LEVEL_CACHE.get(n);
+  if (!cached) {
+    cached = [...makeLearnLevels(n), ...SHARED_DRILLS];
+    LEVEL_CACHE.set(n, cached);
+  }
+  return cached;
+}
+
+export const LEVELS: Level[] = getLevels(4);
+
 /** Learn path is sequential; practice drills are always open; theory unlocks after the whole-neck lesson. */
-export function isUnlocked(level: Level, progress: Record<string, { passed: boolean }>): boolean {
+export function isUnlocked(
+  level: Level,
+  progress: Record<string, { passed: boolean }>,
+  levels: Level[] = LEVELS,
+): boolean {
   if (level.group === 'practice') return true;
   if (level.group === 'theory') return !!progress['learn-neck']?.passed;
-  const learn = LEVELS.filter((l) => l.group === 'learn');
+  const learn = levels.filter((l) => l.group === 'learn');
   const i = learn.findIndex((l) => l.id === level.id);
   return i <= 0 || !!progress[learn[i - 1].id]?.passed;
 }

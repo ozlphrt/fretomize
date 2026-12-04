@@ -141,26 +141,30 @@ function mixPlan(nStrings: number, n: number, pred: (pc: number) => boolean = is
 
 function regionPlan(lo: number, hi: number) {
   return (ctx: PlanCtx): PlanStep[] => {
-    const pool = allPos(ctx, isNatural, stringsUpTo(ctx, 4), lo, hi);
+    const pool = allPos(ctx, isNatural, stringsUpTo(ctx, ctx.tuning.strings.length), lo, hi);
     return mixSeg(ctx, pool, 'final', 14, 'final');
   };
 }
 
-/** Octave shapes: play a note, then the same note 2 strings up and 2 frets up. */
+/** Octave shapes: play a note, then the same note 2 strings up (+2 frets in 4ths, +3 across guitar G->B). */
 function octavePlan(ctx: PlanCtx): PlanStep[] {
   const t = ctx.tuning;
-  const pairs: [Pos, Pos][] = [];
+  const pairs: [Pos, Pos, number][] = [];
   for (let s = 0; s + 2 < t.strings.length; s++) {
-    for (const f of fretsWhere(t, s, isNatural, 0, 10)) {
-      if (t.strings[s + 2] + f + 2 - (t.strings[s] + f) === 12) pairs.push([[s, f], [s + 2, f + 2]]);
+    for (const df of [2, 3]) {
+      for (const f of fretsWhere(t, s, isNatural, 0, 12 - df)) {
+        if (t.strings[s + 2] + f + df - (t.strings[s] + f) === 12) {
+          pairs.push([[s, f], [s + 2, f + df], df]);
+        }
+      }
     }
   }
   if (!pairs.length) return [];
   const steps: PlanStep[] = [];
   for (let i = 0; i < 8; i++) {
-    const [a, b] = pairs[Math.floor(Math.random() * pairs.length)];
+    const [a, b, df] = pairs[Math.floor(Math.random() * pairs.length)];
     steps.push(mk(ctx, a[0], a[1], 'final', 'final'));
-    steps.push(mk(ctx, b[0], b[1], 'final', 'final', undefined, `${nm(pitchClass(t.strings[b[0]] + b[1]), ctx.acc)} again: 2 strings up, 2 frets up`));
+    steps.push(mk(ctx, b[0], b[1], 'final', 'final', undefined, `${nm(pitchClass(t.strings[b[0]] + b[1]), ctx.acc)} again: 2 strings up, ${df} frets up`));
   }
   return steps;
 }
@@ -173,24 +177,35 @@ export function focusPlan(ctx: PlanCtx): PlanStep[] {
   return mixSeg(ctx, pool, 'final', 12, 'final');
 }
 
-export function makeLearnLevels(): Level[] {
-  const L = (l: Omit<Level, 'group' | 'items'>): Level => ({ group: 'learn', items: 0, ...l });
+export function makeLearnLevels(numStrings = 4): Level[] {
+  const n = Math.max(4, Math.min(6, numStrings));
+  const L = (l: Omit<Level, 'group' | 'items'>): Level => ({
+    group: 'learn',
+    items: 0,
+    ...(l.kind === 'lesson' ? { relaxedTiming: true } : {}),
+    ...l,
+  });
   return [
     L({ id: 'primer', kind: 'primer', title: 'Rules primer', desc: 'Alphabet, half-steps, landmarks (2 min)' }),
     L({ id: 'learn-s0', kind: 'lesson', stringIdx: 0, title: 'Lowest string: natural notes', desc: 'One note at a time, landmarks first', plan: naturalsPlan(0), passRate: FIRST_LESSON_PASS }),
-    L({ id: 'learn-s1', kind: 'lesson', stringIdx: 1, title: '2nd string: natural notes', desc: 'Open A = fret 5 of the string below', plan: naturalsPlan(1), passRate: LESSON_PASS }),
+    L({ id: 'learn-s1', kind: 'lesson', stringIdx: 1, title: '2nd string: natural notes', desc: 'Open string = fret 5 of the string below', plan: naturalsPlan(1), passRate: LESSON_PASS }),
     L({ id: 'learn-mix2', kind: 'lesson', title: 'Mix: strings 1 + 2', desc: 'Interleaved review', plan: mixPlan(2, 14), passRate: LESSON_PASS }),
     L({ id: 'learn-s2', kind: 'lesson', stringIdx: 2, title: '3rd string: natural notes', desc: 'One note at a time', plan: naturalsPlan(2), passRate: LESSON_PASS }),
     L({ id: 'learn-mix3', kind: 'lesson', title: 'Mix: strings 1\u20133', desc: 'Interleaved review', plan: mixPlan(3, 16), passRate: LESSON_PASS }),
     L({ id: 'learn-s3', kind: 'lesson', stringIdx: 3, title: '4th string: natural notes', desc: 'One note at a time', plan: naturalsPlan(3), passRate: LESSON_PASS }),
-    L({ id: 'learn-neck', kind: 'lesson', title: 'Whole neck: natural notes', desc: 'All strings, interleaved', plan: mixPlan(4, 20), passRate: LESSON_PASS }),
-    L({ id: 'learn-octaves', kind: 'lesson', title: 'Octave shapes', desc: 'Same note, 2 strings up and 2 frets up', plan: octavePlan, passRate: LESSON_PASS }),
+    ...(n >= 6 ? [L({ id: 'learn-mix4', kind: 'lesson', title: 'Mix: strings 1\u20134', desc: 'Interleaved review', plan: mixPlan(4, 18), passRate: LESSON_PASS })] : []),
+    ...(n >= 5 ? [L({ id: 'learn-s4', kind: 'lesson', stringIdx: 4, title: '5th string: natural notes', desc: 'One note at a time', plan: naturalsPlan(4), passRate: LESSON_PASS })] : []),
+    ...(n >= 6 ? [L({ id: 'learn-s5', kind: 'lesson', stringIdx: 5, title: '6th string: natural notes', desc: 'One note at a time', plan: naturalsPlan(5), passRate: LESSON_PASS })] : []),
+    L({ id: 'learn-neck', kind: 'lesson', title: 'Whole neck: natural notes', desc: 'All strings, interleaved', plan: mixPlan(n, 20), passRate: LESSON_PASS }),
+    L({ id: 'learn-octaves', kind: 'lesson', title: 'Octave shapes', desc: 'Same note, 2 strings up', plan: octavePlan, passRate: LESSON_PASS }),
     L({ id: 'learn-low', kind: 'lesson', title: 'Region: frets 0\u20135', desc: 'Naturals near the nut', plan: regionPlan(0, 5), passRate: LESSON_PASS }),
     L({ id: 'learn-high', kind: 'lesson', title: 'Region: frets 5\u201312', desc: 'Naturals up the neck', plan: regionPlan(5, 12), passRate: LESSON_PASS }),
     L({ id: 'learn-a0', kind: 'lesson', stringIdx: 0, title: 'Lowest string: sharps & flats', desc: 'One fret above or below a natural', plan: accidentalsPlan(0), passRate: LESSON_PASS }),
     L({ id: 'learn-a1', kind: 'lesson', stringIdx: 1, title: '2nd string: sharps & flats', desc: '', plan: accidentalsPlan(1), passRate: LESSON_PASS }),
     L({ id: 'learn-a2', kind: 'lesson', stringIdx: 2, title: '3rd string: sharps & flats', desc: '', plan: accidentalsPlan(2), passRate: LESSON_PASS }),
     L({ id: 'learn-a3', kind: 'lesson', stringIdx: 3, title: '4th string: sharps & flats', desc: '', plan: accidentalsPlan(3), passRate: LESSON_PASS }),
-    L({ id: 'learn-all', kind: 'lesson', title: 'Every note, every string', desc: 'Final mix of the whole neck', plan: mixPlan(4, 24, () => true), passRate: LESSON_PASS }),
+    ...(n >= 5 ? [L({ id: 'learn-a4', kind: 'lesson', stringIdx: 4, title: '5th string: sharps & flats', desc: '', plan: accidentalsPlan(4), passRate: LESSON_PASS })] : []),
+    ...(n >= 6 ? [L({ id: 'learn-a5', kind: 'lesson', stringIdx: 5, title: '6th string: sharps & flats', desc: '', plan: accidentalsPlan(5), passRate: LESSON_PASS })] : []),
+    L({ id: 'learn-all', kind: 'lesson', title: 'Every note, every string', desc: 'Final mix of the whole neck', plan: mixPlan(n, 24, () => true), passRate: LESSON_PASS }),
   ];
 }

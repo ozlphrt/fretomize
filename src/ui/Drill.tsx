@@ -3,12 +3,13 @@ import { engine } from '../audio/engine';
 import { metronome } from '../audio/metronome';
 import { runBeatSyncCalibration } from '../audio/beatSync';
 import { OnsetDetector } from '../audio/onset';
+import { initialRhythmStage, nextAdaptiveStage, type RhythmStage } from '../drill/adaptive';
 import { buildLiveCoach, buildSessionPulse, ON_BEAT_TOL_MS, scoreAttempt, type AttemptResult, type LiveCoach, type ScoreFrame } from '../drill/scoring';
-import { isUnlocked, LEVELS, type Level, type Step } from '../drill/levels';
+import { isUnlocked, getLevels, type Level, type Step } from '../drill/levels';
 import type { PlanStep, StepKind } from '../drill/lessons';
 import { cellKey, newCell, reviewCell, type Cell } from '../drill/cells';
 import { newCard, pickWeighted, reviewCard, type Card } from '../drill/srs';
-import { getTuning, midiRangeOf, positionsForPitchClass, type Position } from '../music/fretboard';
+import { getTuning, midiRangeOf, positionsForPitchClass, stringDisplayName, type Position } from '../music/fretboard';
 import { freqToMidi, noteWithOctave, pitchClass } from '../music/notes';
 import { db, loadCards, loadCells } from '../store/db';
 import { onsetMinLevel, PASS_RATE_TO_UNLOCK, useSettings } from '../store/settings';
@@ -43,10 +44,11 @@ export function Drill() {
   const free = settings.freeMode;
   const setFree = (v: boolean) => settings.set({ freeMode: v });
   const rackOpen = settings.rackOpen;
+  const levels = getLevels(tuning.strings.length);
   const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'learn');
-  const groupLevels = LEVELS.filter((l) => l.group === group);
+  const groupLevels = levels.filter((l) => l.group === group);
   const selected = groupLevels.find((l) => l.id === settings.selectedLevelId)
-    ?? groupLevels.find((l) => (free || isUnlocked(l, settings.progress)) && !settings.progress[l.id]?.passed)
+    ?? groupLevels.find((l) => (free || isUnlocked(l, settings.progress, levels)) && !settings.progress[l.id]?.passed)
     ?? groupLevels[0]
     ?? null;
 
@@ -73,6 +75,7 @@ export function Drill() {
   const [beat, setBeat] = useState<{ n: number; accent: boolean; seq: number } | null>(null);
   const [metRunning, setMetRunning] = useState(false);
   const [liveVerdict, setLiveVerdict] = useState<'pass' | 'fail' | null>(null);
+  const [adaptiveBanner, setAdaptiveBanner] = useState<{ text: string; tone: 'good' | 'neutral' } | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
 
@@ -82,6 +85,7 @@ export function Drill() {
     beatOff: null as number | null, liveVerdict: null as 'pass' | 'fail' | null,
     cards: {} as Record<number, Card>, cells: {} as Record<string, Cell>,
     limitMs: null as number | null, hinted: false, lesson: false,
+    relaxedTiming: false, levelRelaxed: false, levelPassed: false, rhythmStage: 'focus' as RhythmStage,
     seg: new Map<string, { n: number; pass: number }>(), log: [] as LogEntry[],
   });
 
@@ -103,8 +107,7 @@ export function Drill() {
     r.liveVerdict = null;
     r.onset = new OnsetDetector(onsetMinLevel(cfg.noiseFloor));
     r.phase = 'prep';
-    if (s.kind === 'intro') r.limitMs = null;
-    else if (!cfg.timed) r.limitMs = null;
+    if (s.kind === 'intro' || !cfg.timed || r.relaxedTiming) r.limitMs = null;
     else if (r.lesson && s.position) {
       const reps = r.cells[cellKey(cfg.tuningId, s.position.string, s.position.fret)]?.reps ?? 0;
       r.limitMs = Math.max(cfg.limitSec * 1000, LEARN_MAX_LIMIT_MS - 500 * reps);
@@ -180,6 +183,29 @@ export function Drill() {
     const clean = res.pass && !r.hinted;
     scoredRef.current = [...scoredRef.current, res];
     setScored(scoredRef.current);
+    const adv = nextAdaptiveStage({
+      stage: r.rhythmStage,
+      relaxedTiming: r.levelRelaxed,
+      levelPassed: r.levelPassed,
+      metronomeOn: cfg.metronomeOn,
+      history: scoredRef.current,
+    });
+    if (adv.stage !== r.rhythmStage) {
+      r.rhythmStage = adv.stage;
+      r.relaxedTiming = r.levelRelaxed && !r.levelPassed && adv.stage === 'focus';
+      if (adv.stage === 'groove') {
+        metronome.start(cfg.bpm, cfg.metVolume);
+        setMetRunning(true);
+        setAdaptiveBanner({ text: adv.banner!, tone: 'good' });
+      } else {
+        metronome.stop();
+        setMetRunning(false);
+        setBeat(null);
+        setAdaptiveBanner({ text: adv.banner!, tone: 'neutral' });
+      }
+    } else {
+      setAdaptiveBanner(null);
+    }
     r.log.push({ seg: s?.seg ?? '', kind: s?.kind, pass: clean });
     if (s?.seg) {
       const g = r.seg.get(s.seg) ?? { n: 0, pass: 0 };
@@ -279,17 +305,20 @@ export function Drill() {
   }, [phase, idx, settings.autoAdvance, resultMs]);
 
   const prevUserRef = useRef(settings.activeUserId);
-  // If the user switches the selected level or active user profile while playing, return cleanly to idle
+  const prevTuningRef = useRef(settings.tuningId);
+  // If the user switches the selected level, tuning, or active user profile while playing, return cleanly to idle
   useEffect(() => {
     const userChanged = prevUserRef.current !== settings.activeUserId;
+    const tuningChanged = prevTuningRef.current !== settings.tuningId;
     prevUserRef.current = settings.activeUserId;
+    prevTuningRef.current = settings.tuningId;
     if (phase === 'prep' || phase === 'listen' || phase === 'collect' || phase === 'result' || phase === 'done') {
-      if (userChanged || (level && selected && selected.id !== level.id)) {
+      if (userChanged || tuningChanged || (level && selected && selected.id !== level.id)) {
         stopToIdle();
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id, settings.activeUserId]);
+  }, [selected?.id, settings.activeUserId, settings.tuningId]);
 
   function persist(list: FlatStep[], nextIdx: number, lv: Level | null = level) {
     const r = st.current;
@@ -321,7 +350,13 @@ export function Drill() {
         return;
       }
       setError('');
-      if (useSettings.getState().metronomeOn) {
+      const passed = !!useSettings.getState().progress[lv.id]?.passed;
+      const initStage = initialRhythmStage({
+        relaxedTiming: lv.relaxedTiming,
+        levelPassed: passed,
+        metronomeOn: useSettings.getState().metronomeOn,
+      });
+      if (initStage === 'groove') {
         metronome.start(settings.bpm, settings.metVolume);
         setMetRunning(true);
       } else {
@@ -329,11 +364,16 @@ export function Drill() {
         setMetRunning(false);
         setBeat(null);
       }
+      setAdaptiveBanner(null);
 
       const r = st.current;
       r.cards = await loadCards();
       r.cells = await loadCells(tuning.id);
       r.lesson = !!lv.plan;
+      r.levelRelaxed = !!lv.relaxedTiming;
+      r.levelPassed = passed;
+      r.rhythmStage = initStage;
+      r.relaxedTiming = !!lv.relaxedTiming && !passed && initStage === 'focus';
 
       // Auto-resume if there's an unfinished snapshot for this exact level
       const snap = !forceFresh ? loadSession<FlatStep>() : null;
@@ -492,6 +532,7 @@ export function Drill() {
     st.current.phase = 'idle';
     st.current.liveVerdict = null;
     setLiveVerdict(null);
+    setAdaptiveBanner(null);
     void engine.stop();
     metronome.stop();
     setMetRunning(false);
@@ -501,7 +542,7 @@ export function Drill() {
 
   const avg = scored.length ? scored.reduce((s, r) => s + r.score, 0) / scored.length : 0;
   const correct = scored.filter((r) => r.pass).length;
-  const stringName = (p?: Position) => (p ? tuning.stringNames[p.string] : '');
+  const stringName = (p?: Position) => (p ? stringDisplayName(tuning, p.string) : '');
 
   spaceActionRef.current = () => {};
   useEffect(() => {
@@ -524,11 +565,12 @@ export function Drill() {
   }
 
   const activeLevel = (phase === 'idle' ? selected : level) ?? selected;
-  const selOpen = activeLevel ? free || isUnlocked(activeLevel, settings.progress) : false;
+  const selOpen = activeLevel ? free || isUnlocked(activeLevel, settings.progress, levels) : false;
   const lp = activeLevel ? settings.progress[activeLevel.id] : undefined;
   const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
-  const previewString = activeLevel?.stringIdx !== undefined ? activeLevel.stringIdx : focus;
-  const previewNote = previewString >= 0 && previewString < tuning.strings.length ? tuning.stringNames[previewString] : '-';
+  const rawPreviewIdx = activeLevel?.stringIdx !== undefined ? activeLevel.stringIdx : focus;
+  const previewString = rawPreviewIdx >= 0 && rawPreviewIdx < tuning.strings.length ? rawPreviewIdx : -1;
+  const previewNote = previewString >= 0 ? tuning.stringNames[previewString] : '-';
 
   const isRunning = phase === 'prep' || phase === 'listen' || phase === 'collect' || phase === 'result';
   const isMicLive = phase === 'listen' || phase === 'collect';
@@ -648,11 +690,11 @@ export function Drill() {
                 ? `${stringName(step.position)} STR · FRET ${step.position.fret}`
                 : `${stringName(step.position)} STR · ${targetOctNote}${step.kind ? ` · ${kindLabel[step.kind]}` : ''}`)
           : 'TARGET'))
-      : (previewString >= 0 ? `${tuning.stringNames[previewString]} STRING · READY` : 'ALL STRINGS · READY');
+      : (previewString >= 0 ? `${stringDisplayName(tuning, previewString)} STRING · READY` : 'ALL STRINGS · READY');
 
   type InstrTone = 'good' | 'bad' | 'neutral';
   type CueItem = { label: string; value: string; tone: 'neutral' | 'good' | 'accent'; long?: boolean };
-  const sessionPulse = isRunning ? buildSessionPulse(scored) : null;
+  const sessionPulse = isRunning ? (adaptiveBanner ?? buildSessionPulse(scored)) : null;
   const instr: {
     cap: string;
     primary: string;
@@ -667,11 +709,14 @@ export function Drill() {
       return { cap: 'AUDIO ERROR', primary: error, tone: 'bad' };
     }
     if (isDone) {
+      const doneDetail = `Final check ${Math.round((passInfo?.rate ?? 0) * 100)}% (need ${Math.round((passInfo?.threshold ?? PASS_RATE_TO_UNLOCK) * 100)}%) · ${correct}/${scored.length} passed · Avg ${avg.toFixed(0)}`;
       return {
         cap: 'SESSION SUMMARY',
         primary: passInfo?.passed ? '✓ Level Passed!' : 'Session Complete — Try Again',
         tone: passInfo?.passed ? 'good' : 'bad',
-        detail: `Final check ${Math.round((passInfo?.rate ?? 0) * 100)}% (need ${Math.round((passInfo?.threshold ?? PASS_RATE_TO_UNLOCK) * 100)}%) · ${correct}/${scored.length} passed · Avg ${avg.toFixed(0)}`,
+        detail: passInfo?.passed && level?.relaxedTiming && st.current.rhythmStage === 'focus'
+          ? `Notes mastered! Replay with METRONOME ON to train click timing · ${doneDetail}`
+          : doneDetail,
       };
     }
     if (isRunning && step) {
@@ -744,7 +789,7 @@ export function Drill() {
           },
           {
             label: 'STRING',
-            value: focus >= 0 ? `${tuning.stringNames[focus]} STRING` : 'ANY STRING',
+            value: focus >= 0 ? `${stringDisplayName(tuning, focus)} STRING` : 'ANY STRING',
             tone: focus >= 0 ? 'accent' : 'neutral',
           },
           {
@@ -786,7 +831,9 @@ export function Drill() {
               ? 'Green dot shown below'
               : step.prompt !== step.answer
                 ? step.prompt
-                : `${octRule} · Click SHOW NOTE if stuck`;
+                : level?.relaxedTiming
+                  ? 'Focus mode · No timer, speed tracked'
+                  : `${octRule} · Click SHOW NOTE if stuck`;
         return {
           cap: isPrep ? 'GET READY · MIC MUTED' : 'PLAY THIS',
           primary: '',
@@ -825,15 +872,22 @@ export function Drill() {
         detail: 'Or open CONTROLS and switch LEVELS to FREE',
       };
     }
+    const briefPrefix = activeLevel.relaxedTiming
+      ? (lp?.passed && settings.metronomeOn
+        ? 'Notes mastered · Metronome active — play to the click · '
+        : settings.metronomeOn
+          ? 'Note-first mode · Click joins once notes are locked in (speed tracked) · '
+          : 'Note-first mode · Untimed so you can focus, speed tracked · ')
+      : (activeLevel.desc ? `${activeLevel.desc} · ` : '');
     return {
       cap: 'SESSION BRIEF',
       primary: activeLevel.kind === 'primer'
         ? 'Read the 2-minute fretboard primer'
         : previewString >= 0
-          ? `Play ${activeLevel.title} (${tuning.stringNames[previewString]} string)`
+          ? `Play ${activeLevel.title} (${stringDisplayName(tuning, previewString)} string)`
           : `Play ${activeLevel.title}`,
       tone: 'neutral',
-      detail: `${activeLevel.desc ? `${activeLevel.desc} · ` : ''}Press ${activeLevel.kind === 'primer' ? 'OPEN PRIMER' : 'START DRILL'} ▶ to begin`,
+      detail: `${briefPrefix}Press ${activeLevel.kind === 'primer' ? 'OPEN PRIMER' : 'START DRILL'} ▶ to begin`,
     };
   })();
 
@@ -865,7 +919,7 @@ export function Drill() {
               options={[{ value: false, label: 'Free' }, { value: true, label: 'Timed' }]} />
             <KnobNumber label="SEC / NOTE" value={settings.limitSec} min={2} max={10} step={1} onChange={(v) => settings.set({ limitSec: v })} format={(v) => `${v}`} />
             <KnobSelect label="STRING" value={settings.stringFocus >= tuning.strings.length ? -1 : settings.stringFocus} onChange={(v) => settings.set({ stringFocus: v })}
-              options={[...tuning.stringNames.map((n, i) => ({ value: i, label: `${n} STR` })), { value: -1, label: 'Any' }]} />
+              options={[...tuning.stringNames.map((_, i) => ({ value: i, label: `${stringDisplayName(tuning, i)} STR` })), { value: -1, label: 'Any' }]} />
             <KnobSelect label="OCTAVE" value={settings.strictOctave} onChange={(v) => settings.set({ strictOctave: v })}
               options={[{ value: false, label: 'Loose' }, { value: true, label: 'Strict' }]} />
             <KnobSelect label="SCORING" value={settings.strictness} onChange={(v) => settings.set({ strictness: v })}

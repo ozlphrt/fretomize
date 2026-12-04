@@ -10,8 +10,8 @@ import {
   type Cell,
   type CellStatus,
 } from '../drill/cells';
-import { LEVELS } from '../drill/levels';
-import { getTuning, type Position } from '../music/fretboard';
+import { getLevels } from '../drill/levels';
+import { getTuning, stringDisplayName, type Position } from '../music/fretboard';
 import { FLAT_NAMES, noteName, SHARP_NAMES } from '../music/notes';
 import {
   loadAttempts,
@@ -150,7 +150,7 @@ export function Progress() {
   // Practice days & streak
   const dayKeys = [...new Set(attempts.map((a) => new Date(a.ts).toISOString().slice(0, 10)))].sort();
   const activeDays = dayKeys.length;
-  const learnLevels = LEVELS.filter((l) => l.group === 'learn');
+  const learnLevels = getLevels(tuning.strings.length).filter((l) => l.group === 'learn');
   const passedLessons = learnLevels.filter((l) => settings.progress[l.id]?.passed).length;
 
   // Zone breakdown (Frets 0-4, 5-8, 9-12) & Naturals vs Accidentals
@@ -565,7 +565,7 @@ export function Progress() {
           </div>
         </section>
 
-        <section className="module p-map-card p-map-strings">
+        <section className="module p-map-card p-map-strings" data-strings={tuning.strings.length}>
           <header>
             <span>BY STRING BREAKDOWN</span>
           </header>
@@ -606,7 +606,7 @@ export function Progress() {
               const dueTone = dueN > 0 ? 'mid' : 'dim';
               return (
                 <div key={s} className="str-row">
-                  <span className={`str-peg ${passTone}`}>{tuning.stringNames[s]}</span>
+                  <span className={`str-peg ${passTone}`}>{stringDisplayName(tuning, s)}</span>
                   <div className="str-known">
                     <span className="str-known-txt">{knownN}/{FRETS}</span>
                     <div className="str-known-bar">

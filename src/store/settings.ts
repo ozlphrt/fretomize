@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Accidental } from '../music/notes';
+import { getTuning } from '../music/fretboard';
+
+const tpKey = (userId: string, tuningId: string) => `${userId}::${tuningId}`;
 
 export interface LevelProgress {
   best: number; // best pass-rate 0..1
@@ -52,7 +55,9 @@ interface SettingsState {
   users: UserProfile[];
   activeUserId: string;
   userProgress: Record<string, Record<string, LevelProgress>>;
-  /** Active user's level progress */
+  /** Progress isolated per `${userId}::${tuningId}` */
+  tuningProgress: Record<string, Record<string, LevelProgress>>;
+  /** Active user + tuning level progress */
   progress: Record<string, LevelProgress>;
   set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress'>>) => void;
   recordLevel: (id: string, passRate: number, threshold?: number) => void;
@@ -93,8 +98,26 @@ export const useSettings = create<SettingsState>()(
       users: [DEFAULT_USER],
       activeUserId: 'default',
       userProgress: {},
+      tuningProgress: {},
       progress: {},
-      set: (p) => set(p),
+      set: (p) => {
+        const s = get();
+        if (p.tuningId !== undefined && p.tuningId !== s.tuningId) {
+          const nextTuning = getTuning(p.tuningId);
+          const nextMap = { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: s.progress };
+          const loaded = nextMap[tpKey(s.activeUserId, p.tuningId)] ?? {};
+          const focus = p.stringFocus !== undefined ? p.stringFocus : s.stringFocus;
+          set({
+            ...p,
+            tuningProgress: nextMap,
+            progress: loaded,
+            selectedLevelId: p.selectedLevelId ?? '',
+            stringFocus: focus >= nextTuning.strings.length ? -1 : focus,
+          });
+        } else {
+          set(p);
+        }
+      },
       recordLevel: (id, passRate, threshold = PASS_RATE_TO_UNLOCK) => {
         const s = get();
         const prev = s.progress[id];
@@ -104,6 +127,7 @@ export const useSettings = create<SettingsState>()(
         set({
           progress: nextProg,
           userProgress: { ...s.userProgress, [s.activeUserId]: nextProg },
+          tuningProgress: { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: nextProg },
         });
       },
       createUser: (rawName: string) => {
@@ -111,12 +135,15 @@ export const useSettings = create<SettingsState>()(
         if (!clean) return null;
         const s = get();
         const savedMap = { ...s.userProgress, [s.activeUserId]: s.progress };
+        const savedTp = { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: s.progress };
         const existing = s.users.find((u) => u.name.toLowerCase() === clean.toLowerCase());
         if (existing) {
+          const nextProg = savedTp[tpKey(existing.id, s.tuningId)] ?? savedMap[existing.id] ?? {};
           set({
             userProgress: savedMap,
+            tuningProgress: savedTp,
             activeUserId: existing.id,
-            progress: savedMap[existing.id] ?? {},
+            progress: nextProg,
             selectedLevelId: '',
           });
           return existing;
@@ -129,6 +156,7 @@ export const useSettings = create<SettingsState>()(
         set({
           users: [...s.users, profile],
           userProgress: { ...savedMap, [profile.id]: {} },
+          tuningProgress: { ...savedTp, [tpKey(profile.id, s.tuningId)]: {} },
           activeUserId: profile.id,
           progress: {},
           selectedLevelId: '',
@@ -139,10 +167,12 @@ export const useSettings = create<SettingsState>()(
         const s = get();
         if (!s.users.some((u) => u.id === id)) return;
         const savedMap = { ...s.userProgress, [s.activeUserId]: s.progress };
+        const savedTp = { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: s.progress };
         set({
           userProgress: savedMap,
+          tuningProgress: savedTp,
           activeUserId: id,
-          progress: savedMap[id] ?? {},
+          progress: savedTp[tpKey(id, s.tuningId)] ?? savedMap[id] ?? {},
           selectedLevelId: '',
         });
       },
@@ -151,12 +181,17 @@ export const useSettings = create<SettingsState>()(
         const remaining = s.users.filter((u) => u.id !== id);
         const nextMap = { ...s.userProgress };
         delete nextMap[id];
+        const nextTp: Record<string, Record<string, LevelProgress>> = {};
+        for (const [k, v] of Object.entries(s.tuningProgress)) {
+          if (!k.startsWith(`${id}::`)) nextTp[k] = v;
+        }
         if (remaining.length === 0) {
           const fresh: UserProfile = { id: 'default', name: 'Player 1', createdAt: Date.now() };
           set({
             users: [fresh],
             activeUserId: fresh.id,
             userProgress: {},
+            tuningProgress: {},
             progress: {},
             selectedLevelId: '',
           });
@@ -167,16 +202,22 @@ export const useSettings = create<SettingsState>()(
           users: remaining,
           activeUserId: nextActive,
           userProgress: nextMap,
-          progress: nextMap[nextActive] ?? {},
+          tuningProgress: nextTp,
+          progress: nextTp[tpKey(nextActive, s.tuningId)] ?? nextMap[nextActive] ?? {},
           selectedLevelId: '',
         });
         return nextActive;
       },
       resetActiveProgress: () => {
         const s = get();
+        const nextTp = { ...s.tuningProgress };
+        for (const k of Object.keys(nextTp)) {
+          if (k.startsWith(`${s.activeUserId}::`)) nextTp[k] = {};
+        }
         set({
           progress: {},
           userProgress: { ...s.userProgress, [s.activeUserId]: {} },
+          tuningProgress: nextTp,
           selectedLevelId: '',
         });
       },
@@ -187,17 +228,26 @@ export const useSettings = create<SettingsState>()(
         const p = (persisted ?? {}) as Partial<SettingsState>;
         const users = Array.isArray(p.users) && p.users.length > 0 ? p.users : [DEFAULT_USER];
         const activeUserId = p.activeUserId && users.some((u) => u.id === p.activeUserId) ? p.activeUserId : users[0].id;
+        const tuningId = p.tuningId ?? current.tuningId;
         const userProgress = { ...(p.userProgress ?? {}) };
         if (p.progress && !userProgress[activeUserId]) {
           userProgress[activeUserId] = p.progress;
+        }
+        const tuningProgress = { ...(p.tuningProgress ?? {}) };
+        const key = tpKey(activeUserId, tuningId);
+        if (!tuningProgress[key]) {
+          const legacy = userProgress[activeUserId] ?? p.progress;
+          if (legacy) tuningProgress[key] = legacy;
         }
         return {
           ...current,
           ...p,
           users,
           activeUserId,
+          tuningId,
           userProgress,
-          progress: userProgress[activeUserId] ?? p.progress ?? {},
+          tuningProgress,
+          progress: tuningProgress[key] ?? {},
         };
       },
     },

@@ -52,9 +52,10 @@ export function Fretboard({
   const n = tuning.strings.length;
   const W = wide ? 1300 : 420;
   const left = wide ? 60 : 34;
-  const sp = wide ? 30 : 36;
-  const top = wide ? 19 : 24;
-  const dotR = wide ? 14 : 15;
+  const sp = wide ? (n >= 6 ? 20 : n === 5 ? 24 : 30) : (n >= 6 ? 26 : 36);
+  const top = wide ? (n >= 6 ? 14 : n === 5 ? 16 : 19) : 24;
+  const dotR = wide ? (n >= 6 ? 10 : n === 5 ? 11.8 : 14) : (n >= 6 ? 12 : 15);
+  const markerR = wide ? (n >= 6 ? 11 : n === 5 ? 13 : 15.5) : (n >= 6 ? 13 : 16);
   const woodH = top * 2 + (n - 1) * sp - 4;
   const H = woodH + 4 + (wide ? 12 : 0);
   const fw = (W - left - 6) / frets;
@@ -62,6 +63,7 @@ export function Fretboard({
   const cx = (fret: number) => (fret === 0 ? left - 22 : left + (fret - 0.5) * fw);
   const inlays = [3, 5, 7, 9];
   const midY = top + ((n - 1) * sp) / 2;
+  const doubleInlayOff = sp * (n >= 6 ? 1.5 : n === 5 ? 1.1 : 0.85);
 
   return (
     <svg
@@ -107,8 +109,8 @@ export function Fretboard({
       ))}
       {frets >= 12 && (
         <>
-          <circle cx={left + 11.5 * fw} cy={midY - sp * 0.85} r={4.2} fill="#e9e2d0" opacity={0.82} />
-          <circle cx={left + 11.5 * fw} cy={midY + sp * 0.85} r={4.2} fill="#e9e2d0" opacity={0.82} />
+          <circle cx={left + 11.5 * fw} cy={midY - doubleInlayOff} r={4.2} fill="#e9e2d0" opacity={0.82} />
+          <circle cx={left + 11.5 * fw} cy={midY + doubleInlayOff} r={4.2} fill="#e9e2d0" opacity={0.82} />
         </>
       )}
 
@@ -143,7 +145,8 @@ export function Fretboard({
           : null;
         return tuning.strings.map((_, s) => {
           const isActive = activeString === s;
-          const baseH = 0.9 + (n - 1 - s) * 0.28;
+          const gaugeFrac = n > 1 ? (n - 1 - s) / (n - 1) : 0.5;
+          const baseH = 0.8 + gaugeFrac * 0.9;
           const h = isActive ? baseH + 0.6 : baseH;
           const flashHit = hitStrings?.has(s);
           const flashWrong = wrongStrings?.has(s);
@@ -168,13 +171,13 @@ export function Fretboard({
                 />
               )}
               <text
-                x={wide ? 12 : 10}
+                x={wide ? 14 : 10}
                 y={y(s)}
                 dominantBaseline="central"
                 textAnchor="middle"
                 fontFamily="var(--mono)"
                 fontWeight={800}
-                fontSize={wide ? 13 : 11}
+                fontSize={wide ? (n >= 6 ? 11 : n === 5 ? 12 : 13) : 11}
                 fill={isActive ? '#ffb858' : '#8f8172'}
                 filter={isActive ? 'url(#glow)' : undefined}
               >
@@ -188,7 +191,7 @@ export function Fretboard({
       {highlight.map((p) => {
         const fill = colorAt ? colorAt(p) : colorFor ? colorFor(((p.midi % 12) + 12) % 12) : '#3ddc84';
         const label = names[((p.midi % 12) + 12) % 12];
-        const fs = label.length > 1 ? (wide ? 14.5 : 15) : (wide ? 17 : 17.5);
+        const fs = +(dotR * (label.length > 1 ? 1.04 : 1.2)).toFixed(1);
         return (
           <g
             key={`${p.string}-${p.fret}`}
@@ -260,9 +263,9 @@ export function Fretboard({
         const isHit = m.kind === 'hit';
         const fill = isWrong ? '#e82e15' : isHit ? '#20cf68' : '#189649';
         const stroke = isWrong ? '#ffd8d0' : isHit ? '#ffffff' : '#c8ffe0';
-        const r = wide ? 15.5 : 16;
+        const r = markerR;
         const label = names[((m.midi % 12) + 12) % 12];
-        const fs = label.length > 1 ? (wide ? 15.5 : 16) : (wide ? 18.5 : 19);
+        const fs = +(r * (label.length > 1 ? 1.0 : 1.18)).toFixed(1);
         return (
           <g
             key={`m-${animKey ?? 'idle'}-${m.kind}-${m.string}-${m.fret}`}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LEVELS } from './levels';
+import { getLevels, LEVELS } from './levels';
 import { cellStatus, cellStrength, newCell, reviewCell, cellPriority, type Cell } from './cells';
 import { getTuning } from '../music/fretboard';
 import { isNatural } from '../music/notes';
@@ -70,6 +70,38 @@ describe('lesson plans', () => {
     const learn = LEVELS.filter((l) => l.group === 'learn');
     expect(learn[0].id).toBe('primer');
     expect(learn.length).toBeGreaterThan(10);
+  });
+
+  it('expands curriculum cleanly for 5-string bass and 6-string bass/guitar', () => {
+    const l5 = getLevels(5);
+    const l6 = getLevels(6);
+    expect(l5.some((l) => l.id === 'learn-s4')).toBe(true);
+    expect(l5.some((l) => l.id === 'learn-a4')).toBe(true);
+    expect(l5.some((l) => l.id === 'learn-s5')).toBe(false);
+    expect(l6.some((l) => l.id === 'learn-s5')).toBe(true);
+    expect(l6.some((l) => l.id === 'learn-a5')).toBe(true);
+    expect(l6.some((l) => l.id === 'learn-mix4')).toBe(true);
+
+    const gtr = getTuning('guitar-standard');
+    const gtrCtx: PlanCtx = { tuning: gtr, cells: {}, acc: 'sharp', now: Date.now() };
+    const neckSteps = l6.find((l) => l.id === 'learn-neck')!.plan!(gtrCtx);
+    const allStringsUsed = new Set(neckSteps.map((s) => s.position.string));
+    expect(allStringsUsed.size).toBeGreaterThanOrEqual(4);
+    expect(neckSteps.every((s) => s.midi === gtr.strings[s.position.string] + s.position.fret)).toBe(true);
+
+    const octSteps = l6.find((l) => l.id === 'learn-octaves')!.plan!(gtrCtx);
+    expect(octSteps.length).toBe(16);
+    for (let i = 0; i < octSteps.length; i += 2) {
+      expect(octSteps[i + 1].midi - octSteps[i].midi).toBe(12);
+      expect(octSteps[i + 1].position.string).toBe(octSteps[i].position.string + 2);
+    }
+
+    for (const lv of l6.filter((l) => l.group === 'learn' && l.kind === 'lesson')) {
+      expect(lv.relaxedTiming).toBe(true);
+    }
+    for (const lv of l6.filter((l) => l.group !== 'learn' || l.kind === 'primer')) {
+      expect(lv.relaxedTiming).toBeFalsy();
+    }
   });
 });
 

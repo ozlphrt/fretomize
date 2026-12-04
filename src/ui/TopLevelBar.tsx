@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { isUnlocked, LEVELS, type Level } from '../drill/levels';
-import { getTuning } from '../music/fretboard';
+import { getLevels, isUnlocked, type Level } from '../drill/levels';
+import { getTuning, stringDisplayName } from '../music/fretboard';
 import { useSettings } from '../store/settings';
 
 const GROUPS: { id: NonNullable<Level['group']>; short: string }[] = [
@@ -12,13 +12,14 @@ const GROUPS: { id: NonNullable<Level['group']>; short: string }[] = [
 export function TopLevelBar() {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
+  const levels = getLevels(tuning.strings.length);
   const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'learn');
   const free = settings.freeMode;
-  const list = LEVELS.filter((l) => l.group === group);
+  const list = levels.filter((l) => l.group === group);
   const [openMenu, setOpenMenu] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  const isOpen = (l: Level) => free || isUnlocked(l, settings.progress);
+  const isOpen = (l: Level) => free || isUnlocked(l, settings.progress, levels);
 
   let activeIdx = list.findIndex((l) => l.id === settings.selectedLevelId);
   if (activeIdx < 0) {
@@ -27,7 +28,7 @@ export function TopLevelBar() {
   const cur = list[activeIdx] ?? list[0];
   const open = cur ? isOpen(cur) : false;
   const lp = cur ? settings.progress[cur.id] : undefined;
-  const sName = cur?.stringIdx !== undefined ? tuning.stringNames[cur.stringIdx] : undefined;
+  const sName = cur?.stringIdx !== undefined && cur.stringIdx < tuning.strings.length ? stringDisplayName(tuning, cur.stringIdx) : undefined;
 
   useEffect(() => {
     if (!openMenu) return;
@@ -48,8 +49,8 @@ export function TopLevelBar() {
   }, [openMenu]);
 
   function setGroup(g: NonNullable<Level['group']>) {
-    const nextList = LEVELS.filter((l) => l.group === g);
-    const first = Math.max(0, nextList.findIndex((l) => (free || isUnlocked(l, settings.progress)) && !settings.progress[l.id]?.passed));
+    const nextList = levels.filter((l) => l.group === g);
+    const first = Math.max(0, nextList.findIndex((l) => (free || isUnlocked(l, settings.progress, levels)) && !settings.progress[l.id]?.passed));
     settings.set({ lastGroup: g, selectedLevelId: nextList[first]?.id ?? '' });
   }
 
@@ -108,7 +109,7 @@ export function TopLevelBar() {
               {list.map((lv, i) => {
                 const lvOpen = isOpen(lv);
                 const p = settings.progress[lv.id];
-                const sn = lv.stringIdx !== undefined ? tuning.stringNames[lv.stringIdx] : undefined;
+                const sn = lv.stringIdx !== undefined && lv.stringIdx < tuning.strings.length ? stringDisplayName(tuning, lv.stringIdx) : undefined;
                 const isSel = lv.id === cur?.id;
                 return (
                   <button

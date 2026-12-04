@@ -435,9 +435,9 @@ export function Tuner() {
                   <SevenSeg text={reading ? noteName(reading.midi) : '--'} color={inTune ? '#5eff9a' : '#ffa63a'} />
                 </div>
                 <div className="tuner-crt-footer">
-                  <div className="pegs tuner-pegs">
+                  <div className="pegs tuner-pegs" data-strings={tuning.strings.length}>
                     {tuning.strings.map((m, i) => (
-                      <span key={i} className={`peg ${target === m ? 'on' : ''}`}>{noteName(m)}</span>
+                      <span key={i} className={`peg ${target === m ? 'on' : ''}`}>{tuning.stringNames[i] ?? noteName(m)}</span>
                     ))}
                   </div>
                   <div className="tuner-msg">
@@ -468,7 +468,13 @@ export function Tuner() {
               label="TUNING"
               value={tuningId}
               onChange={setTuningId}
-              options={TUNINGS.map((t) => ({ value: t.id, label: t.name }))}
+              menu
+              menuPlacement="up"
+              options={TUNINGS.map((t) => ({
+                value: t.id,
+                label: t.name,
+                group: t.category === 'bass' ? 'Bass Guitars' : 'Electric / Acoustic Guitars',
+              }))}
             />
           </div>
         </div>
