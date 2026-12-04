@@ -51,6 +51,8 @@ export function Drill() {
 
   const scoredRef = useRef<AttemptResult[]>([]);
   const prepTimerRef = useRef<number | null>(null);
+  const startingRef = useRef(false);
+  const spaceActionRef = useRef<() => void>(() => {});
   function clearPrepTimer() {
     if (prepTimerRef.current !== null) {
       window.clearTimeout(prepTimerRef.current);
@@ -299,92 +301,98 @@ export function Drill() {
 
   /** Start (or seamlessly resume if a saved snapshot matches this level & tuning, unless forceFresh is true). */
   async function start(lv: Level, forceFresh = false) {
-    if (lv.kind === 'primer') {
-      setLevel(lv);
-      setPhase('primer');
-      return;
-    }
+    if (startingRef.current) return;
+    startingRef.current = true;
     try {
-      await engine.start(settings.deviceId || undefined);
-    } catch (e) {
-      setError((e as Error).message);
-      return;
-    }
-    setError('');
-    if (useSettings.getState().metronomeOn) {
-      metronome.start(settings.bpm, settings.metVolume);
-      setMetRunning(true);
-    } else {
-      metronome.stop();
-      setMetRunning(false);
-      setBeat(null);
-    }
-
-    const r = st.current;
-    r.cards = await loadCards();
-    r.cells = await loadCells(tuning.id);
-    r.lesson = !!lv.plan;
-
-    // Auto-resume if there's an unfinished snapshot for this exact level
-    const snap = !forceFresh ? loadSession<FlatStep>() : null;
-    if (snap && snap.levelId === lv.id && snap.tuningId === tuning.id && snap.idx >= 0 && snap.idx < snap.steps.length) {
-      r.seg = new Map(snap.seg);
-      r.log = snap.log as LogEntry[];
-      setLevel(lv);
-      setSteps(snap.steps);
-      stepsRef.current = snap.steps;
-      scoredRef.current = snap.scored;
-      setScored(snap.scored);
-      setPassInfo(null);
-      setIdx(snap.idx);
-      idxRef.current = snap.idx;
-      beginStep(snap.steps[snap.idx]);
-      return;
-    }
-
-    r.seg = new Map();
-    r.log = [];
-    const flat: FlatStep[] = [];
-
-    if (lv.plan) {
-      const plan = lv.plan({ tuning, cells: r.cells, acc: settings.accidental, now: Date.now() });
-      plan.forEach((p: PlanStep) => flat.push({ ...p, itemTitle: lv.title, first: false }));
-    } else if (lv.make) {
-      const chooser = (pool: number[]) => pickWeighted(pool, r.cards);
-      const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
-      for (let i = 0; i < lv.items; i++) {
-        const it = lv.make(settings.accidental, chooser);
-        it.steps.forEach((s, k) => {
-          const fs: FlatStep = { ...s, itemTitle: it.title, first: k === 0 };
-          if (focus >= 0) {
-            const open = tuning.strings[focus];
-            const limit = Math.max(5, Math.min(12, settings.maxFret || 12));
-            let frets = Array.from({ length: limit + 1 }, (_, f) => f).filter((f) => pitchClass(open + f) === s.pc);
-            if (!frets.length) frets = Array.from({ length: 13 }, (_, f) => f).filter((f) => pitchClass(open + f) === s.pc);
-            const fret = frets[Math.floor(Math.random() * frets.length)];
-            fs.midi = open + fret;
-            fs.position = { string: focus, fret, midi: open + fret };
-          }
-          flat.push(fs);
-        });
+      if (lv.kind === 'primer') {
+        setLevel(lv);
+        setPhase('primer');
+        return;
       }
+      try {
+        await engine.start(settings.deviceId || undefined);
+      } catch (e) {
+        setError((e as Error).message);
+        return;
+      }
+      setError('');
+      if (useSettings.getState().metronomeOn) {
+        metronome.start(settings.bpm, settings.metVolume);
+        setMetRunning(true);
+      } else {
+        metronome.stop();
+        setMetRunning(false);
+        setBeat(null);
+      }
+
+      const r = st.current;
+      r.cards = await loadCards();
+      r.cells = await loadCells(tuning.id);
+      r.lesson = !!lv.plan;
+
+      // Auto-resume if there's an unfinished snapshot for this exact level
+      const snap = !forceFresh ? loadSession<FlatStep>() : null;
+      if (snap && snap.levelId === lv.id && snap.tuningId === tuning.id && snap.idx >= 0 && snap.idx < snap.steps.length) {
+        r.seg = new Map(snap.seg);
+        r.log = snap.log as LogEntry[];
+        setLevel(lv);
+        setSteps(snap.steps);
+        stepsRef.current = snap.steps;
+        scoredRef.current = snap.scored;
+        setScored(snap.scored);
+        setPassInfo(null);
+        setIdx(snap.idx);
+        idxRef.current = snap.idx;
+        beginStep(snap.steps[snap.idx]);
+        return;
+      }
+
+      r.seg = new Map();
+      r.log = [];
+      const flat: FlatStep[] = [];
+
+      if (lv.plan) {
+        const plan = lv.plan({ tuning, cells: r.cells, acc: settings.accidental, now: Date.now() });
+        plan.forEach((p: PlanStep) => flat.push({ ...p, itemTitle: lv.title, first: false }));
+      } else if (lv.make) {
+        const chooser = (pool: number[]) => pickWeighted(pool, r.cards);
+        const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
+        for (let i = 0; i < lv.items; i++) {
+          const it = lv.make(settings.accidental, chooser);
+          it.steps.forEach((s, k) => {
+            const fs: FlatStep = { ...s, itemTitle: it.title, first: k === 0 };
+            if (focus >= 0) {
+              const open = tuning.strings[focus];
+              const limit = Math.max(5, Math.min(12, settings.maxFret || 12));
+              let frets = Array.from({ length: limit + 1 }, (_, f) => f).filter((f) => pitchClass(open + f) === s.pc);
+              if (!frets.length) frets = Array.from({ length: 13 }, (_, f) => f).filter((f) => pitchClass(open + f) === s.pc);
+              const fret = frets[Math.floor(Math.random() * frets.length)];
+              fs.midi = open + fret;
+              fs.position = { string: focus, fret, midi: open + fret };
+            }
+            flat.push(fs);
+          });
+        }
+      }
+      if (!flat.length) {
+        setError('This lesson is not available for the selected instrument/tuning.');
+        void engine.stop();
+        metronome.stop();
+        return;
+      }
+      setLevel(lv);
+      setSteps(flat);
+      stepsRef.current = flat;
+      setScored([]);
+      scoredRef.current = [];
+      clearSession();
+      setPassInfo(null);
+      setIdx(0);
+      idxRef.current = 0;
+      beginStep(flat[0]);
+    } finally {
+      startingRef.current = false;
     }
-    if (!flat.length) {
-      setError('This lesson is not available for the selected instrument/tuning.');
-      void engine.stop();
-      metronome.stop();
-      return;
-    }
-    setLevel(lv);
-    setSteps(flat);
-    stepsRef.current = flat;
-    setScored([]);
-    scoredRef.current = [];
-    clearSession();
-    setPassInfo(null);
-    setIdx(0);
-    idxRef.current = 0;
-    beginStep(flat[0]);
   }
 
   function next() {
@@ -443,6 +451,22 @@ export function Drill() {
   const correct = scored.filter((r) => r.pass).length;
   const stringName = (p?: Position) => (p ? tuning.stringNames[p.string] : '');
 
+  spaceActionRef.current = () => {};
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' && e.key !== ' ') return;
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
+        return;
+      }
+      e.preventDefault();
+      spaceActionRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   if (phase === 'primer') {
     return <Primer onDone={() => setPhase('idle')} />;
   }
@@ -458,6 +482,14 @@ export function Drill() {
   const isMicLive = phase === 'listen' || phase === 'collect';
   const isRes = phase === 'result' && !!result;
   const isDone = phase === 'done';
+
+  spaceActionRef.current = () => {
+    if (isRunning) {
+      stopToIdle();
+    } else if (phase === 'idle' && activeLevel && selOpen) {
+      void start(activeLevel);
+    }
+  };
 
   // Check if there is a saved lesson/drill snapshot for the currently selected level & tuning
   const savedSnap = (() => {
@@ -727,7 +759,7 @@ export function Drill() {
         cap: 'PAUSED SESSION',
         primary: `Paused at Step ${savedSnap.idx + 1} of ${savedSnap.steps.length}`,
         tone: 'good',
-        detail: `Press RESUME DRILL ▶ to continue${activeLevel?.desc ? ` · ${activeLevel.desc}` : ''}`,
+        detail: `Press RESUME DRILL ▶ or Space to continue${activeLevel?.desc ? ` · ${activeLevel.desc}` : ''}`,
       };
     }
     if (!activeLevel) {
@@ -936,7 +968,7 @@ export function Drill() {
                 >
                   {idx + 1 >= steps.length ? 'FINISH ▶' : 'NEXT ▶'}
                 </button>
-                <button className="master-key pause" onClick={stopToIdle}>PAUSE ❚❚</button>
+                <button className="master-key pause" title="Pause session (Space)" onClick={stopToIdle}>PAUSE ❚❚</button>
               </div>
             ) : isDone ? (
               <div className="head-actions">
@@ -958,6 +990,7 @@ export function Drill() {
                 )}
                 <button
                   className={`master-key ${savedSnap ? 'resume' : 'start'}`}
+                  title={savedSnap ? 'Resume session (Space)' : 'Start drill (Space)'}
                   disabled={!activeLevel || !selOpen}
                   onClick={() => activeLevel && void start(activeLevel)}
                 >
