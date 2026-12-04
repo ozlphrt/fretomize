@@ -1,0 +1,126 @@
+import { useEffect, useState } from 'react';
+import { useSettings } from './store/settings';
+import { Tuner } from './ui/Tuner';
+import { Drill } from './ui/Drill';
+import { Settings } from './ui/Settings';
+import { Progress } from './ui/Progress';
+import './App.css';
+import './theme-synth.css';
+
+type ModalId = 'tuner' | 'progress' | 'settings' | null;
+
+export default function App() {
+  const [modal, setModal] = useState<ModalId>(null);
+  const rackOpen = useSettings((s) => s.rackOpen);
+
+  const toggleRack = () => {
+    if (modal !== null) {
+      setModal(null);
+      useSettings.getState().set({ rackOpen: true });
+    } else {
+      useSettings.getState().set({ rackOpen: !rackOpen });
+    }
+  };
+
+  const toggleModal = (id: Exclude<ModalId, null>) => {
+    setModal((cur) => (cur === id ? null : id));
+  };
+
+  const uiScale = useSettings((s) => s.uiScale);
+  // Guarantee zero-clipping fit even in windowed / non-fullscreen browsers.
+  useEffect(() => {
+    let raf = 0;
+    const apply = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        if (w < 900) {
+          document.documentElement.style.fontSize = `${(15 * uiScale).toFixed(2)}px`;
+          return;
+        }
+        let fs = Math.max(9.5, Math.min(26, Math.min(h / 45, w / 80))) * uiScale;
+        document.documentElement.style.fontSize = `${fs.toFixed(2)}px`;
+        const app = document.querySelector('.app') as HTMLElement | null;
+        if (app) {
+          const prevH = app.style.height;
+          app.style.height = 'auto';
+          const naturalH = app.getBoundingClientRect().height;
+          const naturalW = app.getBoundingClientRect().width;
+          app.style.height = prevH;
+          const targetH = h - 4;
+          const targetW = w - 32;
+          const ratio = Math.min(1, targetH / Math.max(1, naturalH), targetW / Math.max(1, naturalW));
+          if (ratio < 0.998) {
+            fs = Math.max(8, fs * ratio * 0.99);
+            document.documentElement.style.fontSize = `${fs.toFixed(2)}px`;
+          }
+        }
+      });
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    const appEl = document.querySelector('.app');
+    if (appEl) ro.observe(appEl);
+    const mo = new MutationObserver(apply);
+    if (appEl) mo.observe(appEl, { childList: true, subtree: true });
+    window.addEventListener('resize', apply);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      mo.disconnect();
+      window.removeEventListener('resize', apply);
+    };
+  }, [uiScale, modal, rackOpen]);
+
+  // Selecting a level or group in the topbar returns straight to the Drill console
+  const lastGroup = useSettings((s) => s.lastGroup);
+  const selectedLevelId = useSettings((s) => s.selectedLevelId);
+  useEffect(() => {
+    setModal(null);
+  }, [lastGroup, selectedLevelId]);
+
+  return (
+    <main className="app">
+      <header className="topbar">
+        <div
+          className="logo"
+          style={{ cursor: modal ? 'pointer' : 'default' }}
+          onClick={() => setModal(null)}
+          title={modal ? 'Back to Drill console' : undefined}
+        >
+          <span className="logo-dot" /><span>FRET<b>OMIZE</b></span>
+        </div>
+        <div className="transport">
+          <button
+            className={`hw-tab ${modal === null && rackOpen ? 'active' : ''}`}
+            aria-expanded={modal === null && rackOpen}
+            onClick={toggleRack}
+            title="Expand or collapse SESSION & METRONOME controls"
+          >
+            CONTROLS {modal === null && rackOpen ? '▴' : '▾'}
+          </button>
+          <button className={`hw-tab ${modal === 'tuner' ? 'active' : ''}`} onClick={() => toggleModal('tuner')}>
+            TUNER
+          </button>
+          <button className={`hw-tab ${modal === 'progress' ? 'active' : ''}`} onClick={() => toggleModal('progress')}>
+            MAP
+          </button>
+          <button className={`hw-tab ${modal === 'settings' ? 'active' : ''}`} onClick={() => toggleModal('settings')}>
+            SETUP
+          </button>
+        </div>
+      </header>
+
+      {modal === null ? (
+        <Drill />
+      ) : modal === 'tuner' ? (
+        <Tuner key="t" />
+      ) : modal === 'progress' ? (
+        <Progress key="p" />
+      ) : (
+        <Settings key="s" />
+      )}
+    </main>
+  );
+}

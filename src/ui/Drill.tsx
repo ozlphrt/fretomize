@@ -1,0 +1,1090 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { engine } from '../audio/engine';
+import { metronome } from '../audio/metronome';
+import { OnsetDetector } from '../audio/onset';
+import { buildLiveCoach, buildSessionPulse, scoreAttempt, type AttemptResult, type LiveCoach, type ScoreFrame } from '../drill/scoring';
+import { isUnlocked, LEVELS, type Level, type Step } from '../drill/levels';
+import type { PlanStep, StepKind } from '../drill/lessons';
+import { cellKey, newCell, reviewCell, type Cell } from '../drill/cells';
+import { newCard, pickWeighted, reviewCard, type Card } from '../drill/srs';
+import { getTuning, midiRangeOf, positionsForPitchClass, type Position } from '../music/fretboard';
+import { freqToMidi, noteWithOctave, pitchClass } from '../music/notes';
+import { db, loadCards, loadCells } from '../store/db';
+import { onsetMinLevel, PASS_RATE_TO_UNLOCK, useSettings } from '../store/settings';
+import { Fretboard, type FretMarker } from './Fretboard';
+import { LedBar, LedRows } from './Leds';
+import { Primer } from './Primer';
+import { clearSession, loadSession, saveSession } from '../store/session';
+import { KnobNumber, KnobSelect, Toggle } from './Knob';
+import { SevenSeg } from './SevenSeg';
+import { TopLevelBar } from './TopLevelBar';
+
+type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
+const PREP_MS = 900;
+const COLLECT_MS = 700;
+const LEARN_MAX_LIMIT_MS = 8000;
+
+interface FlatStep extends Step {
+  itemTitle: string;
+  first: boolean;
+  midi?: number;
+  position?: Position;
+  seg?: string;
+  kind?: StepKind;
+  reps?: number;
+}
+
+interface LogEntry { seg: string; kind: StepKind | undefined; pass: boolean }
+
+export function Drill() {
+  const settings = useSettings();
+  const tuning = getTuning(settings.tuningId);
+  const free = settings.freeMode;
+  const setFree = (v: boolean) => settings.set({ freeMode: v });
+  const rackOpen = settings.rackOpen;
+  const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'learn');
+  const groupLevels = LEVELS.filter((l) => l.group === group);
+  const selected = groupLevels.find((l) => l.id === settings.selectedLevelId)
+    ?? groupLevels.find((l) => (free || isUnlocked(l, settings.progress)) && !settings.progress[l.id]?.passed)
+    ?? groupLevels[0]
+    ?? null;
+
+  const scoredRef = useRef<AttemptResult[]>([]);
+  const prepTimerRef = useRef<number | null>(null);
+  function clearPrepTimer() {
+    if (prepTimerRef.current !== null) {
+      window.clearTimeout(prepTimerRef.current);
+      prepTimerRef.current = null;
+    }
+  }
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [level, setLevel] = useState<Level | null>(null);
+  const [steps, setSteps] = useState<FlatStep[]>([]);
+  const [idx, setIdx] = useState(0);
+  const [result, setResult] = useState<AttemptResult | null>(null);
+  const [remaining, setRemaining] = useState(1);
+  const [scored, setScored] = useState<AttemptResult[]>([]);
+  const [passInfo, setPassInfo] = useState<{ rate: number; passed: boolean; threshold: number } | null>(null);
+  const [hint, setHint] = useState(false);
+  const [error, setError] = useState('');
+  const [beat, setBeat] = useState<{ n: number; accent: boolean; seq: number } | null>(null);
+  const [metRunning, setMetRunning] = useState(false);
+  const [liveVerdict, setLiveVerdict] = useState<'pass' | 'fail' | null>(null);
+
+  const st = useRef({
+    phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, promptT: 0, onsetT: 0,
+    frames: [] as ScoreFrame[], peak: 0, valley: 0, extra: 0, onset: new OnsetDetector(),
+    beatOff: null as number | null, liveVerdict: null as 'pass' | 'fail' | null,
+    cards: {} as Record<number, Card>, cells: {} as Record<string, Cell>,
+    limitMs: null as number | null, hinted: false, lesson: false,
+    seg: new Map<string, { n: number; pass: number }>(), log: [] as LogEntry[],
+  });
+
+  const step = steps[idx];
+  const timed = settings.timed;
+
+  function beginStep(s: FlatStep) {
+    clearPrepTimer();
+    const r = st.current;
+    const cfg = useSettings.getState();
+    r.pc = s.pc;
+    r.midi = s.midi;
+    r.hinted = false;
+    r.frames = [];
+    r.peak = 0;
+    r.valley = 0;
+    r.extra = 0;
+    r.beatOff = null;
+    r.liveVerdict = null;
+    r.onset = new OnsetDetector(onsetMinLevel(cfg.noiseFloor));
+    r.phase = 'prep';
+    if (s.kind === 'intro') r.limitMs = null;
+    else if (!cfg.timed) r.limitMs = null;
+    else if (r.lesson && s.position) {
+      const reps = r.cells[cellKey(cfg.tuningId, s.position.string, s.position.fret)]?.reps ?? 0;
+      r.limitMs = Math.max(cfg.limitSec * 1000, LEARN_MAX_LIMIT_MS - 500 * reps);
+    } else r.limitMs = cfg.limitSec * 1000;
+    setResult(null);
+    setLiveVerdict(null);
+    setRemaining(1);
+    setHint(s.kind === 'intro');
+    setPhase('prep');
+    prepTimerRef.current = window.setTimeout(() => {
+      prepTimerRef.current = null;
+      if (st.current.phase !== 'prep') return;
+      st.current.promptT = performance.now();
+      st.current.phase = 'listen';
+      setRemaining(1);
+      setPhase('listen');
+    }, PREP_MS);
+  }
+
+  function finish(onsetT: number | null) {
+    const r = st.current;
+    const cfg = useSettings.getState();
+    const s = stepsRef.current[idxRef.current];
+    const res = scoreAttempt({
+      frames: r.frames,
+      onsetT: onsetT ?? r.promptT + (r.limitMs ?? 0),
+      promptT: r.promptT + cfg.latencyMs,
+      timeLimitMs: r.limitMs,
+      targetPc: r.pc,
+      targetMidi: r.midi,
+      strictOctave: cfg.strictOctave,
+      strictness: cfg.strictness,
+      a4: cfg.a4,
+      midiRange: midiRangeOf(getTuning(cfg.tuningId)),
+      extraOnsets: r.extra,
+    });
+    // If an unpitched mic bump triggered collect while listening time remains, ignore it and keep listening
+    if (onsetT !== null && res.detectedMidi === null) {
+      const timeLeft = !r.limitMs || performance.now() - r.promptT < r.limitMs - 400;
+      if (timeLeft) {
+        r.frames = [];
+        r.peak = 0;
+        r.extra = 0;
+        r.liveVerdict = null;
+        r.phase = 'listen';
+        setLiveVerdict(null);
+        setPhase('listen');
+        return;
+      }
+    }
+    if (onsetT === null) {
+      if (res.detectedMidi === null) res.feedback.splice(0, res.feedback.length, 'Time up — no note');
+      else res.feedback.unshift('Time up');
+    }
+    if (r.hinted) res.feedback.push('Hint used');
+    let beatOff: number | null = null;
+    if (onsetT !== null && cfg.metronomeOn && metronome.running) {
+      const off = metronome.offsetFromBeat(onsetT);
+      if (off !== null) {
+        beatOff = off;
+        const a = Math.abs(off);
+        res.feedback.push(a <= 70 ? `On beat (${off > 0 ? '+' : ''}${off.toFixed(0)}ms)` : `${off > 0 ? 'Late' : 'Early'} ${a.toFixed(0)}ms`);
+      }
+    }
+    r.beatOff = beatOff;
+    r.liveVerdict = null;
+    r.phase = 'result';
+    setLiveVerdict(null);
+    setResult(res);
+    setPhase('result');
+
+    if (s?.kind === 'intro') return;
+    const clean = res.pass && !r.hinted;
+    scoredRef.current = [...scoredRef.current, res];
+    setScored(scoredRef.current);
+    r.log.push({ seg: s?.seg ?? '', kind: s?.kind, pass: clean });
+    if (s?.seg) {
+      const g = r.seg.get(s.seg) ?? { n: 0, pass: 0 };
+      g.n++;
+      if (clean) g.pass++;
+      r.seg.set(s.seg, g);
+    }
+    const updated = reviewCard(r.cards[r.pc] ?? newCard(r.pc), res.score, clean, res.reactionMs);
+    r.cards[r.pc] = updated;
+    void db.cards.put(updated);
+    if (s?.position) {
+      const key = cellKey(cfg.tuningId, s.position.string, s.position.fret);
+      const cell = reviewCell(r.cells[key] ?? newCell(cfg.tuningId, s.position.string, s.position.fret, s.position.midi), res.score, clean, res.reactionMs);
+      r.cells[key] = cell;
+      void db.cells.put(cell);
+    }
+    void db.attempts.add({
+      ts: Date.now(), targetPc: r.pc, tuningId: cfg.tuningId, string: s?.position?.string, fret: s?.position?.fret,
+      levelId: level?.id, detectedMidi: res.detectedMidi, centsErr: res.centsErr, reactionMs: res.reactionMs,
+      cleanliness: res.cleanliness, score: res.score, pass: clean, hinted: r.hinted,
+    });
+  }
+
+  const stepsRef = useRef(steps);
+  const idxRef = useRef(idx);
+  stepsRef.current = steps;
+  idxRef.current = idx;
+
+  useEffect(() => {
+    return engine.subscribe((f) => {
+      const r = st.current;
+      const cfg = useSettings.getState();
+      if (cfg.metronomeOn && metronome.isBlanked(f.t)) return;
+      if (r.phase === 'prep') {
+        r.onset.track(f);
+        return;
+      }
+      if (r.phase === 'listen') {
+        if (r.onset.push(f)) {
+          r.onsetT = f.t;
+          r.frames = [f];
+          r.peak = f.rms;
+          r.valley = f.rms;
+          r.phase = 'collect';
+          setPhase('collect');
+        } else if (r.limitMs) {
+          const rem = 1 - (f.t - r.promptT) / r.limitMs;
+          setRemaining(Math.max(0, rem));
+          if (rem <= 0) finish(null);
+        }
+      } else if (r.phase === 'collect') {
+        r.frames.push(f);
+        if (f.rms >= r.peak) {
+          r.peak = f.rms;
+          r.valley = f.rms;
+        } else {
+          r.valley = Math.min(r.valley, f.rms);
+        }
+        // Only count an extra onset if the note genuinely decayed into a valley and re-attacked
+        if (r.onset.push(f) && f.t - r.onsetT < 450 && r.valley < r.peak * 0.45 && f.rms > r.valley * 1.75) {
+          r.extra++;
+        }
+        if (f.t - r.onsetT >= COLLECT_MS) {
+          finish(r.onsetT);
+        } else {
+          const pitched = r.frames.filter((fr) => fr.freq && fr.t - r.onsetT >= 60);
+          if (pitched.length >= 2) {
+            const sorted = pitched.map((fr) => freqToMidi(fr.freq!, cfg.a4)).sort((a, b) => a - b);
+            const med = sorted[sorted.length >> 1];
+            const exact = r.midi !== undefined && cfg.strictOctave;
+            const ok = exact
+              ? Math.abs(med - r.midi!) <= 0.6 || (r.midi! <= 31 && Math.abs(med - (r.midi! + 12)) <= 0.6)
+              : pitchClass(med) === r.pc && Math.abs(med - Math.round(med)) <= 0.6;
+            const v: 'pass' | 'fail' = ok ? 'pass' : 'fail';
+            if (r.liveVerdict !== v) {
+              r.liveVerdict = v;
+              setLiveVerdict(v);
+            }
+          }
+        }
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => () => { clearPrepTimer(); void engine.stop(); metronome.stop(); }, []);
+  useEffect(() => metronome.subscribe((n, accent) => {
+    setMetRunning(metronome.running);
+    setBeat((prev) => ({ n, accent, seq: (prev?.seq ?? 0) + 1 }));
+  }), []);
+
+  const resultMs = result?.pass ? 1800 : 2800;
+  useEffect(() => {
+    if (phase !== 'result' || !settings.autoAdvance) return;
+    const t = window.setTimeout(next, resultMs);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, idx, settings.autoAdvance, resultMs]);
+
+  const prevUserRef = useRef(settings.activeUserId);
+  // If the user switches the selected level or active user profile while playing, return cleanly to idle
+  useEffect(() => {
+    const userChanged = prevUserRef.current !== settings.activeUserId;
+    prevUserRef.current = settings.activeUserId;
+    if (phase === 'prep' || phase === 'listen' || phase === 'collect' || phase === 'result' || phase === 'done') {
+      if (userChanged || (level && selected && selected.id !== level.id)) {
+        stopToIdle();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, settings.activeUserId]);
+
+  function persist(list: FlatStep[], nextIdx: number, lv: Level | null = level) {
+    const r = st.current;
+    if (!lv) return;
+    if (nextIdx >= list.length) { clearSession(); return; }
+    saveSession<FlatStep>({
+      version: 1, levelId: lv.id, tuningId: settings.tuningId, steps: list, idx: nextIdx,
+      scored: scoredRef.current, seg: [...r.seg.entries()], log: r.log, savedAt: Date.now(),
+    });
+  }
+
+  /** Start (or seamlessly resume if a saved snapshot matches this level & tuning, unless forceFresh is true). */
+  async function start(lv: Level, forceFresh = false) {
+    if (lv.kind === 'primer') {
+      setLevel(lv);
+      setPhase('primer');
+      return;
+    }
+    try {
+      await engine.start(settings.deviceId || undefined);
+    } catch (e) {
+      setError((e as Error).message);
+      return;
+    }
+    setError('');
+    if (useSettings.getState().metronomeOn) {
+      metronome.start(settings.bpm, settings.metVolume);
+      setMetRunning(true);
+    } else {
+      metronome.stop();
+      setMetRunning(false);
+      setBeat(null);
+    }
+
+    const r = st.current;
+    r.cards = await loadCards();
+    r.cells = await loadCells(tuning.id);
+    r.lesson = !!lv.plan;
+
+    // Auto-resume if there's an unfinished snapshot for this exact level
+    const snap = !forceFresh ? loadSession<FlatStep>() : null;
+    if (snap && snap.levelId === lv.id && snap.tuningId === tuning.id && snap.idx >= 0 && snap.idx < snap.steps.length) {
+      r.seg = new Map(snap.seg);
+      r.log = snap.log as LogEntry[];
+      setLevel(lv);
+      setSteps(snap.steps);
+      stepsRef.current = snap.steps;
+      scoredRef.current = snap.scored;
+      setScored(snap.scored);
+      setPassInfo(null);
+      setIdx(snap.idx);
+      idxRef.current = snap.idx;
+      beginStep(snap.steps[snap.idx]);
+      return;
+    }
+
+    r.seg = new Map();
+    r.log = [];
+    const flat: FlatStep[] = [];
+
+    if (lv.plan) {
+      const plan = lv.plan({ tuning, cells: r.cells, acc: settings.accidental, now: Date.now() });
+      plan.forEach((p: PlanStep) => flat.push({ ...p, itemTitle: lv.title, first: false }));
+    } else if (lv.make) {
+      const chooser = (pool: number[]) => pickWeighted(pool, r.cards);
+      const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
+      for (let i = 0; i < lv.items; i++) {
+        const it = lv.make(settings.accidental, chooser);
+        it.steps.forEach((s, k) => {
+          const fs: FlatStep = { ...s, itemTitle: it.title, first: k === 0 };
+          if (focus >= 0) {
+            const open = tuning.strings[focus];
+            const limit = Math.max(5, Math.min(12, settings.maxFret || 12));
+            let frets = Array.from({ length: limit + 1 }, (_, f) => f).filter((f) => pitchClass(open + f) === s.pc);
+            if (!frets.length) frets = Array.from({ length: 13 }, (_, f) => f).filter((f) => pitchClass(open + f) === s.pc);
+            const fret = frets[Math.floor(Math.random() * frets.length)];
+            fs.midi = open + fret;
+            fs.position = { string: focus, fret, midi: open + fret };
+          }
+          flat.push(fs);
+        });
+      }
+    }
+    if (!flat.length) {
+      setError('This lesson is not available for the selected instrument/tuning.');
+      void engine.stop();
+      metronome.stop();
+      return;
+    }
+    setLevel(lv);
+    setSteps(flat);
+    stepsRef.current = flat;
+    setScored([]);
+    scoredRef.current = [];
+    clearSession();
+    setPassInfo(null);
+    setIdx(0);
+    idxRef.current = 0;
+    beginStep(flat[0]);
+  }
+
+  function next() {
+    clearPrepTimer();
+    const r = st.current;
+    let list = steps;
+    const cur = steps[idx];
+    if (cur?.kind === 'block' && cur.seg && steps[idx + 1]?.seg !== cur.seg) {
+      const g = r.seg.get(cur.seg) ?? { n: 0, pass: 0 };
+      const target = cur.reps ?? 6;
+      if (g.pass < target && g.n < target * 2) {
+        list = [...steps.slice(0, idx + 1), { ...cur }, ...steps.slice(idx + 1)];
+        setSteps(list);
+        stepsRef.current = list;
+      }
+    }
+    if (idx + 1 >= list.length) {
+      r.phase = 'done';
+      const log = r.log;
+      const finals = log.filter((l) => l.kind === 'final');
+      const basis = (finals.length ? finals : log).slice(-8);
+      const rate = basis.length ? basis.filter((l) => l.pass).length / basis.length : 0;
+      const threshold = level?.passRate ?? PASS_RATE_TO_UNLOCK;
+      const passed = rate >= threshold;
+      if (level) settings.recordLevel(level.id, rate, threshold);
+      setPassInfo({ rate, passed, threshold });
+      clearSession();
+      metronome.stop();
+      setMetRunning(false);
+      setBeat(null);
+      setPhase('done');
+      void engine.stop();
+    } else {
+      setIdx(idx + 1);
+      idxRef.current = idx + 1;
+      persist(list, idx + 1);
+      beginStep(list[idx + 1]);
+    }
+  }
+
+  function stopToIdle() {
+    clearPrepTimer();
+    if (phase === 'result') persist(steps, idx + 1);
+    else if (phase === 'prep' || phase === 'listen' || phase === 'collect') persist(steps, idx);
+    st.current.phase = 'idle';
+    st.current.liveVerdict = null;
+    setLiveVerdict(null);
+    void engine.stop();
+    metronome.stop();
+    setMetRunning(false);
+    setBeat(null);
+    setPhase('idle');
+  }
+
+  const avg = scored.length ? scored.reduce((s, r) => s + r.score, 0) / scored.length : 0;
+  const correct = scored.filter((r) => r.pass).length;
+  const stringName = (p?: Position) => (p ? tuning.stringNames[p.string] : '');
+
+  if (phase === 'primer') {
+    return <Primer onDone={() => setPhase('idle')} />;
+  }
+
+  const activeLevel = (phase === 'idle' ? selected : level) ?? selected;
+  const selOpen = activeLevel ? free || isUnlocked(activeLevel, settings.progress) : false;
+  const lp = activeLevel ? settings.progress[activeLevel.id] : undefined;
+  const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
+  const previewString = activeLevel?.stringIdx !== undefined ? activeLevel.stringIdx : focus;
+  const previewNote = previewString >= 0 && previewString < tuning.strings.length ? tuning.stringNames[previewString] : '-';
+
+  const isRunning = phase === 'prep' || phase === 'listen' || phase === 'collect' || phase === 'result';
+  const isMicLive = phase === 'listen' || phase === 'collect';
+  const isRes = phase === 'result' && !!result;
+  const isDone = phase === 'done';
+
+  // Check if there is a saved lesson/drill snapshot for the currently selected level & tuning
+  const savedSnap = (() => {
+    if (isRunning || isDone || !activeLevel) return null;
+    const s = loadSession<FlatStep>();
+    return s && s.levelId === activeLevel.id && s.tuningId === tuning.id && s.idx >= 0 && s.idx < s.steps.length
+      ? s
+      : null;
+  })();
+
+  const positions: Position[] = isRunning && step
+    ? (step.position ? [step.position] : isRes ? positionsForPitchClass(step.pc, tuning) : [])
+    : [];
+  const showBoard = (phase === 'prep' || phase === 'listen' || phase === 'collect') && step?.position && (hint || step.kind === 'intro');
+  const kindLabel: Record<StepKind, string> = { intro: 'NEW NOTE', block: 'REPEAT', mix: 'MIX', review: 'REVIEW', final: 'CHECK' };
+
+  // Build fretboard markers:
+  // - Idle: show active open string target in green
+  // - Running: show target (green) + user's played note (green if hit, red if off-target)
+  const sessionMarkers: FretMarker[] = [];
+  if (!isRunning && !isDone) {
+    if (previewString >= 0 && previewString < tuning.strings.length) {
+      sessionMarkers.push({ string: previewString, fret: 0, midi: tuning.strings[previewString], kind: 'target' });
+    }
+  } else if (isRes && result && step) {
+    const detMidi = result.detectedMidi !== null ? Math.round(result.detectedMidi) : null;
+    if (result.pitchClassOk && result.octaveOk) {
+      const exactMatches = detMidi !== null ? positions.filter((p) => p.midi === detMidi) : [];
+      const hitList = exactMatches.length ? exactMatches : positions;
+      hitList.forEach((p) => sessionMarkers.push({ ...p, kind: 'hit' }));
+    } else {
+      positions.forEach((p) => sessionMarkers.push({ ...p, kind: 'target' }));
+      if (detMidi !== null) {
+        let candidates: Position[] = [];
+        tuning.strings.forEach((open, s) => {
+          const f = detMidi - open;
+          if (f >= 0 && f <= 12) candidates.push({ string: s, fret: f, midi: detMidi });
+        });
+        if (!candidates.length) {
+          const detPc = ((detMidi % 12) + 12) % 12;
+          candidates = positionsForPitchClass(detPc, tuning);
+        }
+        const nonSame = candidates.filter((c) => !positions.some((p) => p.string === c.string && p.fret === c.fret));
+        const pool = nonSame.length ? nonSame : candidates;
+        if (pool.length) {
+          const prefStr = step.position?.string ?? (settings.stringFocus >= 0 ? settings.stringFocus : 0);
+          pool.sort((a, b) => Math.abs(a.string - prefStr) - Math.abs(b.string - prefStr));
+          const played = pool[0];
+          if (!positions.some((p) => p.string === played.string && p.fret === played.fret)) {
+            sessionMarkers.push({ ...played, kind: 'wrong' });
+          }
+        }
+      }
+    }
+  } else if (showBoard) {
+    positions.forEach((p) => sessionMarkers.push({ ...p, kind: 'target' }));
+  }
+
+  // CRT & instruction readout across Idle / Running / Done on the exact same console
+  const activeTargetString = isRunning && step?.position
+    ? step.position.string
+    : !isRunning && !isDone && previewString >= 0
+      ? previewString
+      : undefined;
+
+  const crtNote = isDone
+    ? avg.toFixed(0)
+    : isRunning && step
+      ? (isRes
+        ? step.answer
+        : step.position && step.prompt !== step.answer && step.prompt.startsWith(step.answer)
+          ? step.answer
+          : step.prompt)
+      : previewNote;
+  const crtVerdict: '' | 'pass' | 'fail' = isRes
+    ? (result!.pass ? 'pass' : 'fail')
+    : phase === 'collect' && liveVerdict
+      ? liveVerdict
+      : '';
+  const crtColor = crtVerdict === 'pass'
+    ? '#5eff9a'
+    : crtVerdict === 'fail'
+      ? '#ff5a44'
+      : isDone && passInfo?.passed === false
+        ? '#ff5a44'
+        : '#ffa63a';
+  const targetOctNote = step?.position
+    ? noteWithOctave(step.position.midi, settings.accidental)
+    : step?.midi !== undefined
+      ? noteWithOctave(step.midi, settings.accidental)
+      : null;
+
+  const crtCap = isDone
+    ? 'AVG SCORE'
+    : isRunning && step
+      ? (isRes
+        ? (step.position ? `${stringName(step.position)} STR · ${step.position.fret === 0 ? 'OPEN (0)' : `FRET ${step.position.fret}`}` : 'ANSWER')
+        : (step.position
+          ? (step.position.fret === 0
+            ? `${stringName(step.position)} STR · OPEN (${targetOctNote})`
+            : step.position.fret === 12
+              ? `${stringName(step.position)} STR · FRET 12 (${targetOctNote})`
+              : (step.kind === 'intro' || hint)
+                ? `${stringName(step.position)} STR · FRET ${step.position.fret}`
+                : `${stringName(step.position)} STR · ${targetOctNote}${step.kind ? ` · ${kindLabel[step.kind]}` : ''}`)
+          : 'TARGET'))
+      : (previewString >= 0 ? `${tuning.stringNames[previewString]} STRING · READY` : 'ALL STRINGS · READY');
+
+  type InstrTone = 'good' | 'bad' | 'neutral';
+  type CueItem = { label: string; value: string; tone: 'neutral' | 'good' | 'accent'; long?: boolean };
+  const sessionPulse = isRunning ? buildSessionPulse(scored) : null;
+  const instr: {
+    cap: string;
+    primary: string;
+    tone: InstrTone;
+    cues?: CueItem[];
+    detail?: string;
+    coach?: LiveCoach;
+    pulse?: { text: string; tone: InstrTone } | null;
+    chips?: { text: string; tone: InstrTone }[];
+  } = (() => {
+    if (error) {
+      return { cap: 'AUDIO ERROR', primary: error, tone: 'bad' };
+    }
+    if (isDone) {
+      return {
+        cap: 'SESSION SUMMARY',
+        primary: passInfo?.passed ? '✓ Level Passed!' : 'Session Complete — Try Again',
+        tone: passInfo?.passed ? 'good' : 'bad',
+        detail: `Final check ${Math.round((passInfo?.rate ?? 0) * 100)}% (need ${Math.round((passInfo?.threshold ?? PASS_RATE_TO_UNLOCK) * 100)}%) · ${correct}/${scored.length} passed · Avg ${avg.toFixed(0)}`,
+      };
+    }
+    if (isRunning && step) {
+      if (isRes && result) {
+        const posDesc = step.position
+          ? `${stringName(step.position)} string, ${step.position.fret === 0 ? 'open (fret 0)' : `fret ${step.position.fret}`}`
+          : '';
+        if (step.kind === 'intro') {
+          return {
+            cap: 'COACH · PASS ✓',
+            primary: `✓ ${step.answer} — ${posDesc || 'Guided example'}`,
+            tone: 'good',
+            coach: { good: ['Guided preview completed'], fix: [] },
+          };
+        }
+        const heard = result.detectedMidi !== null
+          ? noteWithOctave(Math.round(result.detectedMidi), settings.accidental)
+          : null;
+        const locLabel = step.position
+          ? `${stringName(step.position)} str, ${step.position.fret === 0 ? 'open (0)' : `fret ${step.position.fret}`}`
+          : '';
+        const primary = result.pass
+          ? `✓ ${targetOctNote ?? step.answer}${locLabel ? ` · ${locLabel}` : ''}`
+          : heard
+            ? `Heard ${heard} → ${locLabel || (targetOctNote ?? step.answer)}`
+            : `Missed → ${locLabel || (targetOctNote ?? step.answer)}`;
+        const coach = buildLiveCoach(result, {
+          targetMidi: step.midi,
+          targetStringName: stringName(step.position),
+          timeLimitMs: st.current.limitMs,
+          hinted: st.current.hinted,
+          beatOffsetMs: st.current.beatOff,
+        });
+        if (!coach.good.length && !coach.fix.length && result.pass) coach.good.push('Solid!');
+        return {
+          cap: result.pass ? 'COACH · PASS ✓' : 'COACH · FIX',
+          primary,
+          tone: result.pass ? 'good' : 'bad',
+          coach,
+        };
+      }
+      const cues: CueItem[] = (() => {
+        if (step.position) {
+          const isOpen = step.position.fret === 0;
+          const isFret12 = step.position.fret === 12;
+          const posVal = isOpen
+            ? 'OPEN (FRET 0)'
+            : isFret12
+              ? 'FRET 12 (HIGH)'
+              : (step.kind === 'intro' || hint)
+                ? `FRET ${step.position.fret}`
+                : 'FRETTED (1–11)';
+          const posTone: CueItem['tone'] = (step.kind === 'intro' || hint)
+            ? 'good'
+            : (isOpen || isFret12)
+              ? 'accent'
+              : 'neutral';
+          return [
+            { label: 'NOTE', value: targetOctNote ?? step.answer, tone: step.kind === 'intro' ? 'good' : 'neutral' },
+            { label: 'STRING', value: `${stringName(step.position)} STRING`, tone: step.kind === 'intro' ? 'good' : 'neutral' },
+            { label: 'POSITION', value: posVal, tone: posTone },
+          ];
+        }
+        return [
+          {
+            label: 'NOTE',
+            value: step.prompt,
+            tone: 'neutral',
+            long: step.prompt.length > 8,
+          },
+          {
+            label: 'STRING',
+            value: focus >= 0 ? `${tuning.stringNames[focus]} STRING` : 'ANY STRING',
+            tone: focus >= 0 ? 'accent' : 'neutral',
+          },
+          {
+            label: 'POSITION',
+            value: `FRETS 0–${settings.maxFret || 12}`,
+            tone: 'neutral',
+          },
+        ];
+      })();
+
+      if (phase === 'collect') {
+        return {
+          cap: 'HOLDING NOTE',
+          primary: '',
+          tone: 'neutral',
+          cues,
+          detail: 'Keep the note ringing steadily…',
+        };
+      }
+      const isPrep = phase === 'prep';
+      if (step.kind === 'intro' && step.position) {
+        return {
+          cap: isPrep ? 'GET READY · NEW NOTE' : 'PLAY THIS · NEW NOTE',
+          primary: '',
+          tone: 'good',
+          cues,
+          detail: isPrep ? 'Get ready — follow green dot below' : 'New note · Follow green dot below',
+          pulse: sessionPulse,
+        };
+      }
+      if (step.position) {
+        const octRule = settings.strictOctave ? 'Exact octave' : 'Any octave';
+        const modeTag = step.kind === 'block' ? 'Repeat' : step.kind === 'final' ? 'Final check' : 'Recall';
+        const baseDetail = step.position.fret === 0
+          ? `Open low octave · ${modeTag}`
+          : step.position.fret === 12
+            ? `12th-fret high octave · ${modeTag}`
+            : hint
+              ? 'Green dot shown below'
+              : step.prompt !== step.answer
+                ? step.prompt
+                : `${octRule} · Click SHOW NOTE if stuck`;
+        return {
+          cap: isPrep ? 'GET READY · MIC MUTED' : 'PLAY THIS',
+          primary: '',
+          tone: 'neutral',
+          cues,
+          detail: isPrep ? `Get ready (mic muted) · ${baseDetail}` : baseDetail,
+          pulse: sessionPulse,
+        };
+      }
+      const drillDetail = `${isPrep ? 'Get ready (mic muted) · ' : ''}${timed ? `${settings.limitSec}s gate` : 'Untimed'} · ${settings.strictOctave ? 'Exact octave' : 'Any octave'}`;
+      return {
+        cap: isPrep ? 'GET READY · MIC MUTED' : 'PLAY THIS',
+        primary: '',
+        tone: 'neutral',
+        cues,
+        detail: drillDetail,
+        pulse: sessionPulse,
+      };
+    }
+    if (savedSnap) {
+      return {
+        cap: 'PAUSED SESSION',
+        primary: `Paused at Step ${savedSnap.idx + 1} of ${savedSnap.steps.length}`,
+        tone: 'good',
+        detail: `Press RESUME DRILL ▶ to continue${activeLevel?.desc ? ` · ${activeLevel.desc}` : ''}`,
+      };
+    }
+    if (!activeLevel) {
+      return { cap: 'SESSION BRIEF', primary: 'Choose a level in CONTROLS', tone: 'neutral' };
+    }
+    if (!selOpen) {
+      return {
+        cap: 'LOCKED LEVEL',
+        primary: 'Pass the previous level to unlock',
+        tone: 'bad',
+        detail: 'Or open CONTROLS and switch LEVELS to FREE',
+      };
+    }
+    return {
+      cap: 'SESSION BRIEF',
+      primary: activeLevel.kind === 'primer'
+        ? 'Read the 2-minute fretboard primer'
+        : previewString >= 0
+          ? `Play ${activeLevel.title} (${tuning.stringNames[previewString]} string)`
+          : `Play ${activeLevel.title}`,
+      tone: 'neutral',
+      detail: `${activeLevel.desc ? `${activeLevel.desc} · ` : ''}Press ${activeLevel.kind === 'primer' ? 'OPEN PRIMER' : 'START DRILL'} ▶ to begin`,
+    };
+  })();
+
+  const startBtnLabel = !selOpen
+    ? 'LOCKED'
+    : activeLevel?.kind === 'primer'
+      ? 'OPEN PRIMER'
+      : savedSnap
+        ? 'RESUME DRILL'
+        : 'START DRILL';
+
+  return (
+    <div className={`rack main-console ${rackOpen ? 'with-drawer' : ''}`}>
+      {rackOpen && (
+        <section className="module p-session console-drawer">
+          <div className="drawer-program-bar">
+            <header>
+              <span>PROGRAM</span>
+              <button className="quit-key" onClick={() => settings.set({ rackOpen: false })}>HIDE ▴</button>
+            </header>
+            <TopLevelBar />
+          </div>
+
+          <header className="metro-subhead">
+            <span>SESSION</span>
+          </header>
+          <div className="kgrid session">
+            <KnobSelect label="MODE" value={timed} onChange={(v) => settings.set({ timed: v })}
+              options={[{ value: false, label: 'Free' }, { value: true, label: 'Timed' }]} />
+            <KnobNumber label="SEC / NOTE" value={settings.limitSec} min={2} max={10} step={1} onChange={(v) => settings.set({ limitSec: v })} format={(v) => `${v}`} />
+            <KnobSelect label="STRING" value={settings.stringFocus >= tuning.strings.length ? -1 : settings.stringFocus} onChange={(v) => settings.set({ stringFocus: v })}
+              options={[...tuning.stringNames.map((n, i) => ({ value: i, label: `${n} STR` })), { value: -1, label: 'Any' }]} />
+            <KnobSelect label="OCTAVE" value={settings.strictOctave} onChange={(v) => settings.set({ strictOctave: v })}
+              options={[{ value: false, label: 'Loose' }, { value: true, label: 'Strict' }]} />
+            <KnobSelect label="SCORING" value={settings.strictness} onChange={(v) => settings.set({ strictness: v })}
+              options={[{ value: 'relaxed' as const, label: 'Relaxed' }, { value: 'normal' as const, label: 'Normal' }, { value: 'strict' as const, label: 'Strict' }]} />
+            <KnobSelect label="AFTER" value={settings.autoAdvance} onChange={(v) => settings.set({ autoAdvance: v })}
+              options={[{ value: true, label: 'Auto' }, { value: false, label: 'Manual' }]} />
+            <KnobSelect label="LEVELS" value={free} onChange={setFree}
+              options={[{ value: false, label: 'Guided' }, { value: true, label: 'Free' }]} />
+            <KnobSelect label="FRETS" value={settings.maxFret || 12} onChange={(v) => settings.set({ maxFret: v })}
+              options={[{ value: 5, label: '0–5' }, { value: 7, label: '0–7' }, { value: 9, label: '0–9' }, { value: 12, label: '0–12' }]} />
+          </div>
+
+          <div className="drawer-metro-bar">
+            <header className="metro-subhead">
+              <span>METRONOME</span>
+            </header>
+
+            <div className="kgrid session metro-grid-2row">
+              <Toggle
+                label="POWER"
+                on={settings.metronomeOn}
+                onLabel="ON"
+                offLabel="OFF"
+                led
+                onChange={(v) => {
+                  settings.set({ metronomeOn: v });
+                  if (isRunning) {
+                    if (v) {
+                      metronome.start(settings.bpm, settings.metVolume);
+                      setMetRunning(true);
+                    } else {
+                      metronome.stop();
+                      setMetRunning(false);
+                      setBeat(null);
+                    }
+                  }
+                }}
+              />
+
+              <div className="kunit test-unit">
+                <div className="kunit-left">
+                  <span className="kunit-label">AUDITION</span>
+                  <div
+                    className="kunit-screen"
+                    onClick={() => {
+                      if (metronome.running) {
+                        metronome.stop();
+                        setMetRunning(false);
+                        setBeat(null);
+                      } else {
+                        metronome.start(settings.bpm, settings.metVolume);
+                        setMetRunning(true);
+                      }
+                    }}
+                    title="Test click"
+                  >
+                    {metRunning ? 'ACTIVE' : 'TEST'}
+                  </div>
+                </div>
+                <div className="metro-test-actuator">
+                  <button
+                    className="round-push"
+                    aria-label="Test click"
+                    title="Test click"
+                    onClick={() => {
+                      if (metronome.running) {
+                        metronome.stop();
+                        setMetRunning(false);
+                        setBeat(null);
+                      } else {
+                        metronome.start(settings.bpm, settings.metVolume);
+                        setMetRunning(true);
+                      }
+                    }}
+                  />
+                  <i className={`lamp ${beat && metRunning ? 'flash' : ''}`} key={beat?.seq ?? 0} />
+                </div>
+              </div>
+
+              <div className="kunit tempo-unit">
+                <div className="kunit-left">
+                  <span className="kunit-label">TEMPO</span>
+                  <div className="metro-bpm-ctrl full">
+                    <button className="sq-step" aria-label="Slower" onClick={() => { const b = Math.max(30, settings.bpm - 5); settings.set({ bpm: b }); metronome.setBpm(b); }}>−</button>
+                    <div className="kunit-screen bpm-box full">{settings.bpm} <small>BPM</small></div>
+                    <button className="sq-step" aria-label="Faster" onClick={() => { const b = Math.min(240, settings.bpm + 5); settings.set({ bpm: b }); metronome.setBpm(b); }}>+</button>
+                  </div>
+                </div>
+              </div>
+
+              <KnobNumber
+                label="VOLUME"
+                value={settings.metVolume}
+                min={0.1}
+                max={1}
+                step={0.1}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => { settings.set({ metVolume: v }); metronome.setVolume(v); }}
+              />
+            </div>
+          </div>
+        </section>
+      )}
+
+      <section className="module p-live-console">
+        <header className="live-head">
+          <div className="live-head-l">
+            <span
+              className="live-title"
+              onClick={() => settings.set({ rackOpen: !rackOpen })}
+              title="Toggle CONTROLS to switch program or level"
+              style={{ cursor: 'pointer' }}
+            >
+              {activeLevel ? activeLevel.title.toUpperCase() : 'FRETOMIZE STAGE'}
+            </span>
+            {isRunning && (
+              <span className="step-pill">
+                STEP {String(idx + 1).padStart(2, '0')}/{String(steps.length).padStart(2, '0')}
+              </span>
+            )}
+            {!isRunning && savedSnap && (
+              <span className="step-pill">STEP {String(savedSnap.idx + 1).padStart(2, '0')}/{String(savedSnap.steps.length).padStart(2, '0')}</span>
+            )}
+            {!isRunning && lp && (
+              <span className="step-pill">BEST {Math.round(lp.best * 100)}%{lp.passed ? ' ✓' : ''}</span>
+            )}
+            {settings.users.length > 1 && (
+              <span className="step-pill user-pill" title="Active user profile (switch in MAP)">
+                @{settings.users.find((u) => u.id === settings.activeUserId)?.name ?? 'Player'}
+              </span>
+            )}
+          </div>
+          <div className="live-head-r">
+            <span className="status">
+              <i className={`dot ${isRunning ? phase : isDone ? 'result' : ''}`} />
+              {phase === 'prep' ? 'GET READY' : phase === 'listen' ? 'LISTENING' : phase === 'collect' ? 'HOLDING' : phase === 'result' ? 'MIC OFF' : isDone ? 'COMPLETE' : savedSnap ? 'PAUSED' : 'STANDBY'}
+            </span>
+            {isRunning ? (
+              <div className="head-actions">
+                <button
+                  className="head-key neutral"
+                  disabled={!((phase === 'prep' || phase === 'listen') && step?.position && step.kind !== 'intro' && !hint)}
+                  onClick={() => { st.current.hinted = true; setHint(true); }}
+                >
+                  {hint ? 'SHOWN' : 'SHOW NOTE'}
+                </button>
+                <button
+                  className={`head-key amber ${isRes && settings.autoAdvance ? 'auto' : ''}`}
+                  style={isRes ? ({ '--ms': `${resultMs}ms` } as CSSProperties) : undefined}
+                  disabled={!isRes}
+                  onClick={next}
+                >
+                  {idx + 1 >= steps.length ? 'FINISH ▶' : 'NEXT ▶'}
+                </button>
+                <button className="master-key pause" onClick={stopToIdle}>PAUSE ❚❚</button>
+              </div>
+            ) : isDone ? (
+              <div className="head-actions">
+                <button className="head-key neutral" onClick={() => { clearSession(); setPhase('idle'); }}>STANDBY ■</button>
+                <button className="master-key start" onClick={() => { clearSession(); if (activeLevel) void start(activeLevel, true); }}>
+                  START DRILL ▶
+                </button>
+              </div>
+            ) : (
+              <div className="head-actions">
+                {savedSnap && selOpen && (
+                  <button
+                    className="head-key neutral"
+                    title="Start over from step 1"
+                    onClick={() => { clearSession(); if (activeLevel) void start(activeLevel, true); }}
+                  >
+                    RESTART ↺
+                  </button>
+                )}
+                <button
+                  className={`master-key ${savedSnap ? 'resume' : 'start'}`}
+                  disabled={!activeLevel || !selOpen}
+                  onClick={() => activeLevel && void start(activeLevel)}
+                >
+                  {!selOpen ? 'LOCKED 🔒' : `${startBtnLabel} ▶`}
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        <div className="live-deck">
+          <div className="live-left">
+            <div className={`crt hero with-meters ${isMicLive ? 'mic-live' : 'mic-dim'} ${crtVerdict}`}>
+              <div className="crt-glass">
+                <div className="crt-top-bar">
+                  <div className="crt-cap">{crtCap}</div>
+                  <span
+                    key={beat?.seq ?? 0}
+                    className={`crt-metro-led ${beat && metRunning ? (beat.accent ? 'flash accent' : 'flash') : ''}`}
+                    title={`Metronome ${settings.metronomeOn || metRunning ? `${settings.bpm} BPM` : 'OFF'}`}
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="crt-note-slot">
+                  {/^[A-G](#|b)?$/.test(crtNote) || /^\d+$/.test(crtNote) || crtNote === '-' ? (
+                    <SevenSeg text={crtNote} color={crtColor} />
+                  ) : (
+                    <span className="crt-text">{crtNote}</span>
+                  )}
+                </div>
+                <LedRows
+                  segments={14}
+                  items={[
+                    { label: 'PITCH', value: isRes ? result!.pitch / 100 : 0 },
+                    { label: 'TIMING', value: isRes ? result!.timing / 100 : 0 },
+                    { label: 'CLEAN', value: isRes ? result!.cleanliness / 100 : 0 },
+                  ]}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="live-right">
+            <div className="telemetry-row big-tele">
+              <div className={`tele-screen ${isRes ? (result!.pass ? 'pass' : 'fail') : ''}`}>
+                <span className="tele-cap">SCORE</span>
+                <div className="tele-val">
+                  <SevenSeg
+                    text={isRes ? String(Math.round(result!.score)) : isDone ? `${correct}/${scored.length}` : '--'}
+                    color={isRes && !result!.pass ? '#ff5a44' : '#ffa63a'}
+                  />
+                </div>
+              </div>
+              <div className="tele-screen">
+                <span className="tele-cap">TIME</span>
+                <div className="tele-val mono">{isRes ? `${(result!.reactionMs / 1000).toFixed(2)}s` : '--.--s'}</div>
+              </div>
+              <div className={`tele-screen ${isRes ? (result!.pass ? 'pass' : 'fail') : isDone && passInfo ? (passInfo.passed ? 'pass' : 'fail') : ''}`}>
+                <span className="tele-cap">VERDICT</span>
+                <div className={`tele-val mono ${isRes ? (result!.pass ? 'ok' : 'bad') : isDone && passInfo ? (passInfo.passed ? 'ok' : 'bad') : ''}`}>
+                  {isRes ? (result!.pass ? 'PASS ✓' : 'MISS ✗') : isDone ? (passInfo?.passed ? 'PASSED' : 'RETRY') : phase === 'collect' ? 'HOLD' : phase === 'prep' ? 'WAIT' : isRunning ? 'PLAY' : savedSnap ? 'SAVED' : 'READY'}
+                </div>
+              </div>
+            </div>
+
+            <div className="live-lower-row">
+              <div className="notes-bay hero-notes" aria-live="polite">
+                <span className="tele-cap">{instr.cap}</span>
+                <div className="notes-bay-body">
+                  {instr.primary && <div className={`instr-primary ${instr.tone}`}>{instr.primary}</div>}
+                  {instr.cues && (
+                    <div className="cue-grid">
+                      {instr.cues.map((c) => (
+                        <div key={c.label} className={`cue-tile ${c.tone} cue-${c.label.toLowerCase()}`}>
+                          <span className="cue-lbl">{c.label}</span>
+                          <span className={`cue-val ${c.long ? 'long' : ''}`}>{c.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {instr.detail && <div className="instr-detail">{instr.detail}</div>}
+                  {instr.pulse && <div className={`coach-pulse ${instr.pulse.tone}`}>{instr.pulse.text}</div>}
+                  {instr.coach && (instr.coach.good.length > 0 || instr.coach.fix.length > 0) && (
+                    <div className="coach-rows">
+                      {instr.coach.good.length > 0 && (
+                        <div className="coach-row good">
+                          <span className="coach-tag good">✓ GOOD</span>
+                          <span className="coach-text good">{instr.coach.good.join(' · ')}</span>
+                        </div>
+                      )}
+                      {instr.coach.fix.length > 0 && (
+                        <div className="coach-row fix">
+                          <span className="coach-tag fix">! FIX</span>
+                          <span className="coach-text fix">{instr.coach.fix.join(' · ')}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {instr.chips && (
+                    <div className="instr-chips">
+                      {instr.chips.map((c, i) => (
+                        <span key={i} className={`chip ${c.tone}`}>{c.text}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="stage-timer">
+          <span className="klabel">{timed && step?.kind !== 'intro' ? 'GATE TIME' : 'FREE GATE'}</span>
+          <LedBar value={isMicLive ? (timed && step?.kind !== 'intro' ? (phase === 'listen' ? remaining : 0) : (phase === 'listen' ? 1 : 0)) : 0} segments={30} />
+        </div>
+      </section>
+
+      <div className="strip session-strip">
+        <Fretboard
+          tuning={tuning}
+          markers={sessionMarkers}
+          accidental={settings.accidental}
+          activeString={activeTargetString}
+          animKey={isRunning ? `${idx}-${phase}` : undefined}
+          wide
+        />
+      </div>
+    </div>
+  );
+}

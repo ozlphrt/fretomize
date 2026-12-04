@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import { LEVELS } from './levels';
+import { cellStatus, cellStrength, newCell, reviewCell, cellPriority, type Cell } from './cells';
+import { getTuning } from '../music/fretboard';
+import { isNatural } from '../music/notes';
+import type { PlanCtx } from './lessons';
+
+const tuning = getTuning('bass4-standard');
+const ctx = (cells: Record<string, Cell> = {}): PlanCtx => ({ tuning, cells, acc: 'sharp', now: Date.now() });
+const level = (id: string) => LEVELS.find((l) => l.id === id)!;
+
+describe('lesson plans', () => {
+  it('teaches the lowest string landmarks first, one new note at a time', () => {
+    const steps = level('learn-s0').plan!(ctx());
+    const intros = steps.filter((s) => s.kind === 'intro').map((s) => s.position.fret);
+    expect(intros).toEqual([0, 12, 5, 7, 3, 1, 8, 10]);
+  });
+  it('repeats each new note 6 times before adding the next', () => {
+    const steps = level('learn-s0').plan!(ctx());
+    const blocks = steps.filter((s) => s.seg === 'b0');
+    expect(blocks).toHaveLength(6);
+    expect(blocks.every((s) => s.position.fret === 0 && s.kind === 'block')).toBe(true);
+  });
+  it('ends with an interleaved final check made of learned notes only', () => {
+    const steps = level('learn-s0').plan!(ctx());
+    const finals = steps.filter((s) => s.kind === 'final');
+    expect(finals).toHaveLength(10);
+    expect(finals.every((s) => s.position.string === 0 && isNatural(s.pc))).toBe(true);
+    expect(new Set(finals.map((s) => s.position.fret)).size).toBeGreaterThan(2);
+  });
+  it('every step carries the exact pitch of its position', () => {
+    for (const id of ['learn-s1', 'learn-neck', 'learn-octaves', 'learn-low', 'learn-high', 'learn-a2', 'learn-all']) {
+      for (const s of level(id).plan!(ctx())) {
+        expect(s.midi).toBe(tuning.strings[s.position.string] + s.position.fret);
+        expect(s.position.fret).toBeGreaterThanOrEqual(0);
+        expect(s.position.fret).toBeLessThanOrEqual(12);
+      }
+    }
+  });
+  it('octave lesson pairs a note with its octave 2 strings and 2 frets up', () => {
+    const steps = level('learn-octaves').plan!(ctx());
+    for (let i = 0; i < steps.length; i += 2) {
+      expect(steps[i + 1].midi - steps[i].midi).toBe(12);
+      expect(steps[i + 1].position.string).toBe(steps[i].position.string + 2);
+    }
+  });
+  it('region lessons stay inside their fret range', () => {
+    expect(level('learn-low').plan!(ctx()).every((s) => s.position.fret <= 5)).toBe(true);
+    expect(level('learn-high').plan!(ctx()).every((s) => s.position.fret >= 5)).toBe(true);
+  });
+  it('focus plan targets the weakest recorded notes', () => {
+    const weak = reviewCell(newCell(tuning.id, 1, 3, tuning.strings[1] + 3), 20, false, 4000);
+    const strong = (() => {
+      let c = newCell(tuning.id, 0, 0, tuning.strings[0]);
+      for (let i = 0; i < 8; i++) c = reviewCell(c, 98, true, 600);
+      return c;
+    })();
+    const cells = { [weak.key]: weak, [strong.key]: strong };
+    // with fewer than 6 played cells it falls back to a basic pool; give it enough cells
+    for (let f = 1; f <= 6; f++) {
+      let c = newCell(tuning.id, 2, f, tuning.strings[2] + f);
+      for (let i = 0; i < 8; i++) c = reviewCell(c, 98, true, 600);
+      cells[c.key] = c;
+    }
+    const steps = level('focus').plan!(ctx(cells));
+    const weakCount = steps.filter((s) => s.position.string === 1 && s.position.fret === 3).length;
+    expect(weakCount).toBeGreaterThanOrEqual(3);
+  });
+  it('unlocks the learn path sequentially', () => {
+    const learn = LEVELS.filter((l) => l.group === 'learn');
+    expect(learn[0].id).toBe('primer');
+    expect(learn.length).toBeGreaterThan(10);
+  });
+});
+
+describe('cells', () => {
+  it('starts new and becomes known after consistent clean answers', () => {
+    let c = newCell(tuning.id, 0, 5, 33);
+    expect(cellStatus(c)).toBe('new');
+    expect(cellStrength(c)).toBeNull();
+    for (let i = 0; i < 6; i++) c = reviewCell(c, 95, true, 900);
+    expect(cellStatus(c)).toBe('known');
+  });
+  it('keeps only the last 10 results and counts misses', () => {
+    let c = newCell(tuning.id, 0, 5, 33);
+    for (let i = 0; i < 12; i++) c = reviewCell(c, 50, i % 2 === 0, 2000);
+    expect(c.recent).toHaveLength(10);
+    expect(c.attempts).toBe(12);
+    expect(c.passes).toBe(6);
+  });
+  it('prioritises weak and never-played cells over strong ones', () => {
+    let strong = newCell(tuning.id, 0, 0, 28);
+    for (let i = 0; i < 8; i++) strong = reviewCell(strong, 98, true, 600);
+    const weak = reviewCell(newCell(tuning.id, 0, 1, 29), 10, false, 5000);
+    expect(cellPriority(weak)).toBeGreaterThan(cellPriority(strong));
+    expect(cellPriority(undefined)).toBeGreaterThan(cellPriority(strong));
+  });
+});

@@ -1,0 +1,206 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import type { Accidental } from '../music/notes';
+
+export interface LevelProgress {
+  best: number; // best pass-rate 0..1
+  passed: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+const DEFAULT_USER: UserProfile = { id: 'default', name: 'Player 1', createdAt: 1700000000000 };
+
+interface SettingsState {
+  deviceId: string;
+  a4: number;
+  accidental: Accidental;
+  tuningId: string;
+  timed: boolean;
+  autoAdvance: boolean;
+  /** Drill on one string: index into the tuning (0 = lowest), or -1 for any string. */
+  stringFocus: number;
+  strictOctave: boolean;
+  /** UI scale multiplier on top of the automatic fit-to-window scale (1 = default) */
+  uiScale: number;
+  /** how tight scoring tolerances are */
+  strictness: 'relaxed' | 'normal' | 'strict';
+  /** where the student left off in the UI */
+  lastTab: string;
+  lastGroup: string;
+  selectedLevelId: string;
+  freeMode: boolean;
+  /** expandable SESSION + METRONOME rack drawer on the main drill console */
+  rackOpen: boolean;
+  metronomeOn: boolean;
+  bpm: number;
+  metVolume: number;
+  limitSec: number;
+  /** Maximum fret for practice drills (5, 7, 9, or 12). */
+  maxFret: number;
+  /** Reaction offset (ms) measured by calibration, subtracted from reaction time. */
+  latencyMs: number;
+  /** Measured RMS noise floor; onset threshold is derived from it. */
+  noiseFloor: number;
+  /** Local multi-user profiles (username only, no auth needed) */
+  users: UserProfile[];
+  activeUserId: string;
+  userProgress: Record<string, Record<string, LevelProgress>>;
+  /** Active user's level progress */
+  progress: Record<string, LevelProgress>;
+  set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress'>>) => void;
+  recordLevel: (id: string, passRate: number, threshold?: number) => void;
+  createUser: (name: string) => UserProfile | null;
+  switchUser: (id: string) => void;
+  deleteUser: (id: string) => string;
+  resetActiveProgress: () => void;
+}
+
+export const PASS_RATE_TO_UNLOCK = 0.8;
+
+export const useSettings = create<SettingsState>()(
+  persist(
+    (set, get) => ({
+      deviceId: '',
+      a4: 440,
+      accidental: 'sharp',
+      tuningId: 'bass4-standard',
+      timed: true,
+      autoAdvance: true,
+      stringFocus: 0,
+      strictOctave: true,
+      uiScale: 1,
+      strictness: 'normal',
+      lastTab: 'drill',
+      lastGroup: 'learn',
+      selectedLevelId: '',
+      freeMode: false,
+      rackOpen: false,
+      metronomeOn: false,
+      bpm: 80,
+      metVolume: 0.6,
+      limitSec: 5,
+      maxFret: 12,
+      latencyMs: 0,
+      noiseFloor: 0.005,
+      users: [DEFAULT_USER],
+      activeUserId: 'default',
+      userProgress: {},
+      progress: {},
+      set: (p) => set(p),
+      recordLevel: (id, passRate, threshold = PASS_RATE_TO_UNLOCK) => {
+        const s = get();
+        const prev = s.progress[id];
+        const best = Math.max(prev?.best ?? 0, passRate);
+        const passed = !!prev?.passed || passRate >= threshold;
+        const nextProg = { ...s.progress, [id]: { best, passed } };
+        set({
+          progress: nextProg,
+          userProgress: { ...s.userProgress, [s.activeUserId]: nextProg },
+        });
+      },
+      createUser: (rawName: string) => {
+        const clean = rawName.trim().slice(0, 24);
+        if (!clean) return null;
+        const s = get();
+        const savedMap = { ...s.userProgress, [s.activeUserId]: s.progress };
+        const existing = s.users.find((u) => u.name.toLowerCase() === clean.toLowerCase());
+        if (existing) {
+          set({
+            userProgress: savedMap,
+            activeUserId: existing.id,
+            progress: savedMap[existing.id] ?? {},
+            selectedLevelId: '',
+          });
+          return existing;
+        }
+        const profile: UserProfile = {
+          id: `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          name: clean,
+          createdAt: Date.now(),
+        };
+        set({
+          users: [...s.users, profile],
+          userProgress: { ...savedMap, [profile.id]: {} },
+          activeUserId: profile.id,
+          progress: {},
+          selectedLevelId: '',
+        });
+        return profile;
+      },
+      switchUser: (id: string) => {
+        const s = get();
+        if (!s.users.some((u) => u.id === id)) return;
+        const savedMap = { ...s.userProgress, [s.activeUserId]: s.progress };
+        set({
+          userProgress: savedMap,
+          activeUserId: id,
+          progress: savedMap[id] ?? {},
+          selectedLevelId: '',
+        });
+      },
+      deleteUser: (id: string) => {
+        const s = get();
+        const remaining = s.users.filter((u) => u.id !== id);
+        const nextMap = { ...s.userProgress };
+        delete nextMap[id];
+        if (remaining.length === 0) {
+          const fresh: UserProfile = { id: 'default', name: 'Player 1', createdAt: Date.now() };
+          set({
+            users: [fresh],
+            activeUserId: fresh.id,
+            userProgress: {},
+            progress: {},
+            selectedLevelId: '',
+          });
+          return fresh.id;
+        }
+        const nextActive = s.activeUserId === id ? remaining[0].id : s.activeUserId;
+        set({
+          users: remaining,
+          activeUserId: nextActive,
+          userProgress: nextMap,
+          progress: nextMap[nextActive] ?? {},
+          selectedLevelId: '',
+        });
+        return nextActive;
+      },
+      resetActiveProgress: () => {
+        const s = get();
+        set({
+          progress: {},
+          userProgress: { ...s.userProgress, [s.activeUserId]: {} },
+          selectedLevelId: '',
+        });
+      },
+    }),
+    {
+      name: 'fretomize-settings',
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<SettingsState>;
+        const users = Array.isArray(p.users) && p.users.length > 0 ? p.users : [DEFAULT_USER];
+        const activeUserId = p.activeUserId && users.some((u) => u.id === p.activeUserId) ? p.activeUserId : users[0].id;
+        const userProgress = { ...(p.userProgress ?? {}) };
+        if (p.progress && !userProgress[activeUserId]) {
+          userProgress[activeUserId] = p.progress;
+        }
+        return {
+          ...current,
+          ...p,
+          users,
+          activeUserId,
+          userProgress,
+          progress: userProgress[activeUserId] ?? p.progress ?? {},
+        };
+      },
+    },
+  ),
+);
+
+export function onsetMinLevel(noiseFloor: number): number {
+  return Math.max(0.012, noiseFloor * 4);
+}

@@ -1,0 +1,14 @@
+{
+  "name": "Fretomize",
+  "short_name": "Fretomize",
+  "description": "Memorize the fretboard by playing. Bass-first fretboard trainer with a tuner.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0f14",
+  "theme_color": "#0d0f14",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

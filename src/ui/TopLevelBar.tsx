@@ -1,0 +1,139 @@
+import { useEffect, useRef, useState } from 'react';
+import { isUnlocked, LEVELS, type Level } from '../drill/levels';
+import { getTuning } from '../music/fretboard';
+import { useSettings } from '../store/settings';
+
+const GROUPS: { id: NonNullable<Level['group']>; short: string }[] = [
+  { id: 'learn', short: 'LEARN' },
+  { id: 'practice', short: 'PRACTICE' },
+  { id: 'theory', short: 'THEORY' },
+];
+
+export function TopLevelBar() {
+  const settings = useSettings();
+  const tuning = getTuning(settings.tuningId);
+  const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'learn');
+  const free = settings.freeMode;
+  const list = LEVELS.filter((l) => l.group === group);
+  const [openMenu, setOpenMenu] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const isOpen = (l: Level) => free || isUnlocked(l, settings.progress);
+
+  let activeIdx = list.findIndex((l) => l.id === settings.selectedLevelId);
+  if (activeIdx < 0) {
+    activeIdx = Math.max(0, list.findIndex((l) => isOpen(l) && !settings.progress[l.id]?.passed));
+  }
+  const cur = list[activeIdx] ?? list[0];
+  const open = cur ? isOpen(cur) : false;
+  const lp = cur ? settings.progress[cur.id] : undefined;
+  const sName = cur?.stringIdx !== undefined ? tuning.stringNames[cur.stringIdx] : undefined;
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDocDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpenMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(false);
+    };
+    window.addEventListener('pointerdown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
+
+  function setGroup(g: NonNullable<Level['group']>) {
+    const nextList = LEVELS.filter((l) => l.group === g);
+    const first = Math.max(0, nextList.findIndex((l) => (free || isUnlocked(l, settings.progress)) && !settings.progress[l.id]?.passed));
+    settings.set({ lastGroup: g, selectedLevelId: nextList[first]?.id ?? '' });
+  }
+
+  function step(delta: number) {
+    if (!list.length) return;
+    const next = ((activeIdx + delta) % list.length + list.length) % list.length;
+    settings.set({ selectedLevelId: list[next].id });
+  }
+
+  function choose(l: Level) {
+    settings.set({ selectedLevelId: l.id });
+    setOpenMenu(false);
+  }
+
+  return (
+    <div className="top-levels" ref={wrapRef}>
+      <div className="top-seg">
+        {GROUPS.map((g) => (
+          <button
+            key={g.id}
+            className={group === g.id ? 'active' : ''}
+            onClick={() => setGroup(g.id)}
+          >
+            {g.short}
+          </button>
+        ))}
+      </div>
+      <div className="top-lvl-picker">
+        <button className="sq-step mini" aria-label="Previous level" onClick={() => step(-1)}>◀</button>
+        <button
+          type="button"
+          className={`kunit-screen top-lvl-screen ${open ? '' : 'locked'} ${openMenu ? 'menu-open' : ''}`}
+          onClick={() => setOpenMenu((v) => !v)}
+          aria-expanded={openMenu}
+          aria-haspopup="listbox"
+          title={cur ? `${cur.title} — click to browse all levels` : 'Browse levels'}
+        >
+          <span className="lvl-num">{String(activeIdx + 1).padStart(2, '0')}</span>
+          <span className="lvl-name">
+            {open ? '' : '🔒 '}
+            {cur?.title}
+            {sName ? ` (${sName})` : ''}
+          </span>
+          {lp && <span className={`lvl-stat ${lp.passed ? 'ok' : ''}`}>{lp.passed ? '✓' : `${Math.round(lp.best * 100)}%`}</span>}
+          <span className="lvl-caret" aria-hidden="true">{openMenu ? '▴' : '▾'}</span>
+        </button>
+        <button className="sq-step mini" aria-label="Next level" onClick={() => step(1)}>▶</button>
+
+        {openMenu && (
+          <div className="lvl-dropdown" role="listbox">
+            <div className="lvl-dd-head">
+              <span>{group.toUpperCase()} PROGRAMS ({list.length})</span>
+              <span className="dim">{free ? 'FREE MODE' : 'GUIDED'}</span>
+            </div>
+            <div className="lvl-dd-list">
+              {list.map((lv, i) => {
+                const lvOpen = isOpen(lv);
+                const p = settings.progress[lv.id];
+                const sn = lv.stringIdx !== undefined ? tuning.stringNames[lv.stringIdx] : undefined;
+                const isSel = lv.id === cur?.id;
+                return (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={isSel}
+                    key={lv.id}
+                    className={`lvl-dd-item ${isSel ? 'sel' : ''} ${lvOpen ? '' : 'locked'}`}
+                    onClick={() => choose(lv)}
+                  >
+                    <span className="dd-num">{String(i + 1).padStart(2, '0')}</span>
+                    <span className="dd-body">
+                      <b>{lvOpen ? '' : '🔒 '}{lv.title}{sn ? ` (${sn})` : ''}</b>
+                      {lv.desc && <small>{lv.desc}</small>}
+                    </span>
+                    <span className={`dd-stat ${p?.passed ? 'ok' : ''}`}>
+                      {p ? `${Math.round(p.best * 100)}%${p.passed ? ' ✓' : ''}` : (lvOpen ? 'NEW' : 'LOCKED')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

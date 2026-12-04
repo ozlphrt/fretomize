@@ -1,0 +1,192 @@
+import { useEffect, useRef, useState } from 'react';
+import { AudioEngine, engine } from '../audio/engine';
+import { OnsetDetector } from '../audio/onset';
+import { onsetMinLevel, useSettings } from '../store/settings';
+import { TUNINGS } from '../music/fretboard';
+import { LedBar } from './Leds';
+import { exportBackup, importBackup } from '../store/backup';
+import { KnobNumber, KnobSelect } from './Knob';
+
+type Cal = 'idle' | 'noise' | 'latency-wait' | 'latency-go' | 'done';
+
+export function Settings() {
+  const s = useSettings();
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [cal, setCal] = useState<Cal>('idle');
+  const [msg, setMsg] = useState('');
+  const [level, setLevel] = useState(0);
+  const cancel = useRef(false);
+
+  async function refreshDevices() {
+    try {
+      // labels are only available after permission is granted
+      const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+      tmp.getTracks().forEach((t) => t.stop());
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+    setDevices(await AudioEngine.listInputs());
+  }
+
+  useEffect(() => {
+    void AudioEngine.listInputs().then(setDevices);
+    return () => {
+      cancel.current = true;
+      void engine.stop();
+    };
+  }, []);
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  async function calibrate() {
+    cancel.current = false;
+    try {
+      await engine.start(s.deviceId || undefined);
+    } catch (e) {
+      setMsg((e as Error).message);
+      return;
+    }
+    // 1) noise floor: stay silent for 2 s (mute strings)
+    setCal('noise');
+    setMsg('Stay silent and mute your strings for 2 seconds…');
+    const levels: number[] = [];
+    const unsub = engine.subscribe((f) => { levels.push(f.rms); setLevel(f.rms); });
+    await sleep(2000);
+    unsub();
+    levels.sort((a, b) => a - b);
+    const floor = levels[Math.floor(levels.length * 0.95)] ?? 0.005;
+    s.set({ noiseFloor: floor });
+
+    // 2) reaction latency: play any note as soon as you see the cue (3 times)
+    const det = new OnsetDetector(onsetMinLevel(floor));
+    const samples: number[] = [];
+    for (let i = 0; i < 3 && !cancel.current; i++) {
+      setCal('latency-wait');
+      setMsg(`Get ready… (${i + 1}/3)`);
+      await sleep(1200 + Math.random() * 1200);
+      det.reset();
+      const cue = performance.now();
+      setCal('latency-go');
+      setMsg('PLAY NOW!');
+      const t = await new Promise<number | null>((resolve) => {
+        const off = engine.subscribe((f) => {
+          if (det.push(f)) { off(); resolve(f.t - cue); }
+          else if (f.t - cue > 3000) { off(); resolve(null); }
+        });
+      });
+      if (t !== null) samples.push(t);
+      await sleep(600);
+    }
+    await engine.stop();
+    if (samples.length) {
+      samples.sort((a, b) => a - b);
+      s.set({ latencyMs: Math.round(samples[samples.length >> 1]) });
+      setMsg(`Done. Noise floor ${floor.toFixed(4)}, reaction offset ${samples[samples.length >> 1].toFixed(0)} ms.`);
+    } else {
+      setMsg('No notes detected during the latency test. Noise floor was saved; try again.');
+    }
+    setCal('done');
+  }
+
+  return (
+    <div className="rack settings-synth">
+      <section className="module p-setup-card">
+        <header>
+          <span>AUDIO &amp; INSTRUMENT</span>
+        </header>
+
+        <div className="setup-field">
+          <span className="kunit-label">INPUT DEVICE</span>
+          <div className="setup-device-row">
+            <select value={s.deviceId} onChange={(e) => s.set({ deviceId: e.target.value })}>
+              <option value="">Default Audio Input</option>
+              {devices.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || 'Input ' + d.deviceId.slice(0, 6)}</option>)}
+            </select>
+            <button type="button" className="head-key neutral" onClick={refreshDevices}>SCAN</button>
+          </div>
+        </div>
+
+        <div className="setup-field">
+          <span className="kunit-label">INSTRUMENT / TUNING</span>
+          <select value={s.tuningId} onChange={(e) => s.set({ tuningId: e.target.value })}>
+            {TUNINGS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </div>
+
+        <div className="kgrid setup-knobs">
+          <KnobNumber label="REF A4" value={s.a4} min={432} max={448} step={1} onChange={(v) => s.set({ a4: v })} format={(v) => `${v} Hz`} />
+          <KnobSelect
+            label="UI SCALE"
+            value={s.uiScale}
+            onChange={(v) => s.set({ uiScale: v })}
+            options={[
+              { value: 0.85, label: '85%' },
+              { value: 1, label: 'Auto Fit' },
+              { value: 1.15, label: '115%' },
+              { value: 1.3, label: '130%' },
+            ]}
+          />
+          <KnobSelect
+            label="NOTE NAMES"
+            value={s.accidental}
+            onChange={(v) => s.set({ accidental: v })}
+            options={[{ value: 'sharp' as const, label: 'Sharps' }, { value: 'flat' as const, label: 'Flats' }]}
+          />
+        </div>
+      </section>
+
+      <section className="module p-setup-card">
+        <header>
+          <span>CALIBRATION &amp; MEMORY</span>
+        </header>
+
+        <div className="setup-tele-row">
+          <div className="tele-screen setup-tele">
+            <span className="tele-cap">NOISE FLOOR</span>
+            <div className="tele-val">{s.noiseFloor.toFixed(4)}</div>
+          </div>
+          <div className="tele-screen setup-tele">
+            <span className="tele-cap">LATENCY OFFSET</span>
+            <div className="tele-val">{s.latencyMs} ms</div>
+          </div>
+        </div>
+
+        <div className="notes-bay hero-notes setup-status-bay">
+          <span className="tele-cap">CALIBRATION STATUS</span>
+          <div className="notes-bay-items">
+            <span className={`chip ${cal === 'latency-go' ? 'good' : 'neutral'}`}>
+              {msg || 'Ready — run calibration to measure room noise and input latency.'}
+            </span>
+          </div>
+          {cal === 'noise' && <LedBar value={Math.min(1, level * 20)} />}
+        </div>
+
+        <div className="setup-actions">
+          <button
+            type="button"
+            className="hw-action amber"
+            disabled={cal !== 'idle' && cal !== 'done'}
+            onClick={() => void calibrate()}
+          >
+            {cal !== 'idle' && cal !== 'done' ? 'CALIBRATING…' : 'CALIBRATE ▶'}
+          </button>
+          <button type="button" className="hw-action cream" onClick={() => void exportBackup()}>
+            EXPORT BACKUP
+          </button>
+          <label className="hw-action cream setup-import-btn">
+            <span>IMPORT BACKUP</span>
+            <input
+              type="file"
+              accept="application/json"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (f) setMsg(await importBackup(f).then(() => 'Backup imported. Reload to apply.').catch((err: Error) => err.message));
+              }}
+            />
+          </label>
+        </div>
+      </section>
+    </div>
+  );
+}
