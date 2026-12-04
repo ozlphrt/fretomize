@@ -92,10 +92,10 @@ export function Fretboard({
           </feMerge>
         </filter>
         <filter id="glow-green" x="-80%" y="-80%" width="260%" height="260%">
-          <feDropShadow dx="0" dy="0" stdDeviation={wide ? '5.5' : '6.5'} floodColor="#3dff8a" floodOpacity="0.95" />
+          <feDropShadow dx="0" dy="0" stdDeviation={wide ? '6.5' : '7.5'} floodColor="#3dff8a" floodOpacity="0.95" />
         </filter>
         <filter id="glow-red" x="-80%" y="-80%" width="260%" height="260%">
-          <feDropShadow dx="0" dy="0" stdDeviation={wide ? '5.5' : '6.5'} floodColor="#ff3b1f" floodOpacity="0.95" />
+          <feDropShadow dx="0" dy="0" stdDeviation={wide ? '6.5' : '7.5'} floodColor="#ff3b1f" floodOpacity="0.95" />
         </filter>
       </defs>
 
@@ -161,9 +161,9 @@ export function Fretboard({
                 <rect
                   key={`sw-${animKey}-${s}`}
                   x={left - 5}
-                  y={y(s) - (h + 1.8) / 2}
+                  y={y(s) - (h + 3.2) / 2}
                   width={W - left + 3}
-                  height={h + 1.8}
+                  height={h + 3.2}
                   className={flashHit ? 'fb-wire-hit' : 'fb-wire-wrong'}
                 />
               )}
@@ -249,6 +249,7 @@ export function Fretboard({
           <path
             key={`arc-${animKey}`}
             className="fb-guide-arc"
+            filter="url(#glow)"
             d={`M ${wx.toFixed(1)} ${wy.toFixed(1)} Q ${mx.toFixed(1)} ${ctrlY.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)}`}
           />
         );
@@ -269,15 +270,18 @@ export function Fretboard({
           >
             {animKey && isHit && (
               <>
-                <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-hit" />
-                <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-hit-2" />
+                <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-hit" filter="url(#glow-green)" />
+                <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-hit-2" filter="url(#glow-green)" />
               </>
             )}
             {animKey && isWrong && (
-              <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-wrong" />
+              <>
+                <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-wrong" filter="url(#glow-red)" />
+                <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-wrong-2" filter="url(#glow-red)" />
+              </>
             )}
             {animKey && !isHit && !isWrong && (
-              <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-target" />
+              <circle cx={0} cy={0} r={r} className="fb-ripple fb-ripple-target" filter="url(#glow-green)" />
             )}
             <g className={animKey ? `fb-dot fb-dot-${m.kind}` : undefined} filter={isWrong ? 'url(#glow-red)' : 'url(#glow-green)'}>
               <circle cx={0} cy={0} r={r} fill={fill} stroke={stroke} strokeWidth={isHit || isWrong ? 2.4 : 1.8} />

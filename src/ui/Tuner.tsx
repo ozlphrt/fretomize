@@ -6,6 +6,7 @@ import { useSettings } from '../store/settings';
 import { SevenSeg } from './SevenSeg';
 import { KnobNumber, KnobSelect, Toggle } from './Knob';
 import { Fretboard } from './Fretboard';
+import { stepVuSpring, type VuSpringState } from './vuSpring';
 
 /** Authentic backlit studio analog VU meter (-50 .. +50 cents), dynamically scaled to fill its window. */
 function AnalogVuMeter({
@@ -47,6 +48,48 @@ function AnalogVuMeter({
   const clamped = active ? Math.max(-50, Math.min(50, cents)) : -52.5;
   const angle = (clamped / 50) * maxDeg;
   const scaleK = 1 + Math.max(0, H - 220) * 0.0012;
+
+  const shadowRef = useRef<SVGGElement>(null);
+  const needleRef = useRef<SVGGElement>(null);
+  const springRef = useRef<VuSpringState>({ angle: (-52.5 / 50) * maxDeg, velocity: 0 });
+  const targetRef = useRef({ angle, cx, cy });
+  const rafRef = useRef<number | null>(null);
+  targetRef.current = { angle, cx, cy };
+
+  useEffect(() => {
+    const applyTransform = (a: number, x: number, y: number) => {
+      const aStr = a.toFixed(2);
+      shadowRef.current?.setAttribute('transform', `translate(3 5) rotate(${aStr} ${x} ${y})`);
+      needleRef.current?.setAttribute('transform', `rotate(${aStr} ${x} ${y})`);
+    };
+
+    const s = springRef.current;
+    if (s.angle === angle && s.velocity === 0) {
+      applyTransform(angle, cx, cy);
+      return;
+    }
+
+    if (rafRef.current !== null) return;
+    let lastT = performance.now();
+    const tick = (now: number) => {
+      const dt = (now - lastT) / 1000;
+      lastT = now;
+      const cur = targetRef.current;
+      const next = stepVuSpring(springRef.current, cur.angle, dt);
+      springRef.current = next;
+      applyTransform(next.angle, cur.cx, cur.cy);
+      if (next.angle !== cur.angle || next.velocity !== 0) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+      }
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }, [angle, cx, cy]);
+
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+  }, []);
 
   const pt = (deg: number, r: number) => {
     const rad = ((deg - 90) * Math.PI) / 180;
@@ -226,8 +269,8 @@ function AnalogVuMeter({
 
             {/* Cast needle shadow on dark backlit dial face */}
             <g
-              transform={`translate(3 5) rotate(${angle.toFixed(2)} ${cx} ${cy})`}
-              style={{ transition: 'transform 85ms cubic-bezier(.22, .8, .35, 1)' }}
+              ref={shadowRef}
+              transform={`translate(3 5) rotate(${springRef.current.angle.toFixed(2)} ${cx} ${cy})`}
               filter="url(#vuShadowBlur)"
             >
               <polygon
@@ -238,8 +281,8 @@ function AnalogVuMeter({
 
             {/* Knife-edge studio pointer needle (warm ivory shaft + crimson/emerald tip) */}
             <g
-              transform={`rotate(${angle.toFixed(2)} ${cx} ${cy})`}
-              style={{ transition: 'transform 85ms cubic-bezier(.22, .8, .35, 1)' }}
+              ref={needleRef}
+              transform={`rotate(${springRef.current.angle.toFixed(2)} ${cx} ${cy})`}
             >
               <polygon
                 points={`${cx - 2.8},${cy - 48} ${cx + 2.8},${cy - 48} ${cx + 1.15},${cy - rArc + 28} ${cx - 1.15},${cy - rArc + 28}`}
@@ -274,16 +317,43 @@ export function Tuner() {
   const setTuningId = (v: string) => useSettings.getState().set({ tuningId: v });
   const [reading, setReading] = useState<{ midi: number; cents: number; freq: number } | null>(null);
   const lastSeen = useRef(0);
+  const freqWin = useRef<number[]>([]);
+  const smoothFreq = useRef<number | null>(null);
   const tuning = getTuning(tuningId);
 
   useEffect(() => {
-    if (!running) return;
+    if (!running) {
+      freqWin.current = [];
+      smoothFreq.current = null;
+      return;
+    }
     return engine.subscribe((f) => {
       if (f.freq) {
+        if (smoothFreq.current !== null && f.clarity < 0.62) return;
+        const stale = f.t - lastSeen.current > 200;
+        const jumped = smoothFreq.current !== null
+          && Math.abs(1200 * Math.log2(f.freq / smoothFreq.current)) > 80;
+        if (stale || jumped) {
+          freqWin.current = [f.freq];
+          smoothFreq.current = f.freq;
+        } else {
+          freqWin.current.push(f.freq);
+          if (freqWin.current.length > 5) freqWin.current.shift();
+          const sorted = [...freqWin.current].sort((a, b) => a - b);
+          const med = sorted[sorted.length >> 1];
+          const centsDelta = smoothFreq.current !== null
+            ? Math.abs(1200 * Math.log2(med / smoothFreq.current))
+            : 0;
+          smoothFreq.current = smoothFreq.current !== null && centsDelta <= 45
+            ? smoothFreq.current + 0.55 * (med - smoothFreq.current)
+            : med;
+        }
         lastSeen.current = f.t;
-        const n = nearestNote(f.freq, a4);
-        setReading({ ...n, freq: f.freq });
+        const n = nearestNote(smoothFreq.current, a4);
+        setReading({ ...n, freq: smoothFreq.current });
       } else if (f.t - lastSeen.current > 600) {
+        freqWin.current = [];
+        smoothFreq.current = null;
         setReading(null);
       }
     });

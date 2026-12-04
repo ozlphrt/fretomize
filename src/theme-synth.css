@@ -6622,31 +6622,38 @@ button.top-lvl-screen {
 
 .fb-ripple {
   fill: none;
-  stroke-width: 2.8;
+  stroke-width: 3.4;
   pointer-events: none;
   transform-origin: 0 0;
 }
 
 .fb-ripple-hit {
   stroke: #4dff96;
-  animation: fbRippleHit .78s cubic-bezier(.16, 1, .3, 1) forwards;
+  animation: fbRippleHit 1.05s cubic-bezier(.16, 1, .3, 1) forwards;
 }
 
 .fb-ripple-hit-2 {
   stroke: #b5ffd4;
-  stroke-width: 1.8;
+  stroke-width: 2.2;
   opacity: 0;
-  animation: fbRippleHit .95s cubic-bezier(.16, 1, .3, 1) .12s forwards;
+  animation: fbRippleHit 1.25s cubic-bezier(.16, 1, .3, 1) .14s forwards;
 }
 
 .fb-ripple-wrong {
   stroke: #ff543d;
-  animation: fbRippleWrong .62s ease-out forwards;
+  animation: fbRippleWrong .85s ease-out forwards;
+}
+
+.fb-ripple-wrong-2 {
+  stroke: #ffb8ad;
+  stroke-width: 2.2;
+  opacity: 0;
+  animation: fbRippleWrong 1.05s ease-out .12s forwards;
 }
 
 .fb-ripple-target {
   stroke: #3dff8a;
-  stroke-width: 2.2;
+  stroke-width: 3.0;
   animation: fbTargetPulse 1.5s ease-in-out infinite;
 }
 
@@ -6655,11 +6662,11 @@ button.top-lvl-screen {
 }
 
 .fb-dot-hit {
-  animation: fbDotHit .42s cubic-bezier(.22, 1.4, .36, 1) forwards;
+  animation: fbDotHit .5s cubic-bezier(.22, 1.4, .36, 1) forwards;
 }
 
 .fb-dot-wrong {
-  animation: fbDotWrong .46s ease-in-out;
+  animation: fbDotWrong .54s ease-in-out;
 }
 
 .fb-dot-target {
@@ -6669,21 +6676,21 @@ button.top-lvl-screen {
 .fb-wire-hit {
   fill: #4dff96;
   filter: url(#glow-green);
-  animation: fbWireFlash .85s ease-out forwards;
+  animation: fbWireFlash 1.15s ease-out forwards;
   pointer-events: none;
 }
 
 .fb-wire-wrong {
   fill: #ff4730;
   filter: url(#glow-red);
-  animation: fbWireFlash .7s ease-out forwards;
+  animation: fbWireFlash .95s ease-out forwards;
   pointer-events: none;
 }
 
 .fb-guide-arc {
   fill: none;
-  stroke: rgba(255, 200, 110, .82);
-  stroke-width: 2.4;
+  stroke: rgba(255, 214, 132, .95);
+  stroke-width: 3.2;
   stroke-linecap: round;
   stroke-dasharray: 7 6;
   animation: fbGuideFlow 1.1s linear infinite;
@@ -6693,46 +6700,46 @@ button.top-lvl-screen {
 @keyframes fbRippleHit {
   0% {
     transform: scale(1);
-    opacity: .95;
-    stroke-width: 3.4;
+    opacity: 1;
+    stroke-width: 4.2;
   }
   100% {
-    transform: scale(2.35);
+    transform: scale(2.75);
     opacity: 0;
-    stroke-width: .7;
+    stroke-width: 1.2;
   }
 }
 
 @keyframes fbRippleWrong {
   0% {
     transform: scale(1);
-    opacity: .95;
-    stroke-width: 3.4;
+    opacity: 1;
+    stroke-width: 4.0;
   }
   100% {
-    transform: scale(2.05);
+    transform: scale(2.45);
     opacity: 0;
-    stroke-width: .8;
+    stroke-width: 1.1;
   }
 }
 
 @keyframes fbTargetPulse {
   0%, 100% {
     transform: scale(1);
-    opacity: .72;
+    opacity: .92;
   }
   50% {
-    transform: scale(1.48);
+    transform: scale(1.75);
     opacity: 0;
   }
 }
 
 @keyframes fbDotHit {
   0% {
-    transform: scale(.55);
+    transform: scale(.52);
   }
   55% {
-    transform: scale(1.22);
+    transform: scale(1.3);
   }
   100% {
     transform: scale(1);
@@ -6744,19 +6751,19 @@ button.top-lvl-screen {
     transform: translateX(0);
   }
   16% {
-    transform: translateX(-6px);
+    transform: translateX(-8px);
   }
   33% {
-    transform: translateX(6px);
+    transform: translateX(8px);
   }
   50% {
-    transform: translateX(-4px);
+    transform: translateX(-5px);
   }
   67% {
-    transform: translateX(4px);
+    transform: translateX(5px);
   }
   84% {
-    transform: translateX(-2px);
+    transform: translateX(-2.5px);
   }
 }
 
@@ -6765,13 +6772,13 @@ button.top-lvl-screen {
     transform: scale(1);
   }
   50% {
-    transform: scale(1.06);
+    transform: scale(1.09);
   }
 }
 
 @keyframes fbWireFlash {
-  0% {
-    opacity: .92;
+  0%, 22% {
+    opacity: 1;
   }
   100% {
     opacity: 0;
