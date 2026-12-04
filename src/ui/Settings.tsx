@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioEngine, engine } from '../audio/engine';
+import { runBeatSyncCalibration } from '../audio/beatSync';
 import { OnsetDetector } from '../audio/onset';
 import { onsetMinLevel, useSettings } from '../store/settings';
 import { TUNINGS } from '../music/fretboard';
@@ -7,7 +8,7 @@ import { LedBar } from './Leds';
 import { exportBackup, importBackup } from '../store/backup';
 import { KnobNumber, KnobSelect } from './Knob';
 
-type Cal = 'idle' | 'noise' | 'latency-wait' | 'latency-go' | 'done';
+type Cal = 'idle' | 'noise' | 'latency-wait' | 'latency-go' | 'sync' | 'done';
 
 export function Settings() {
   const s = useSettings();
@@ -16,6 +17,7 @@ export function Settings() {
   const [msg, setMsg] = useState('');
   const [level, setLevel] = useState(0);
   const cancel = useRef(false);
+  const syncAbortRef = useRef<AbortController | null>(null);
 
   async function refreshDevices() {
     try {
@@ -32,6 +34,7 @@ export function Settings() {
     void AudioEngine.listInputs().then(setDevices);
     return () => {
       cancel.current = true;
+      syncAbortRef.current?.abort();
       void engine.stop();
     };
   }, []);
@@ -86,6 +89,49 @@ export function Settings() {
       setMsg('No notes detected during the latency test. Noise floor was saved; try again.');
     }
     setCal('done');
+  }
+
+  async function syncBeat() {
+    if (syncAbortRef.current) {
+      syncAbortRef.current.abort();
+      syncAbortRef.current = null;
+      setCal('idle');
+      setMsg('Beat sync cancelled.');
+      return;
+    }
+    const ctrl = new AbortController();
+    syncAbortRef.current = ctrl;
+    setCal('sync');
+    setMsg(`Count-in starting (${Math.min(100, Math.max(70, s.bpm))} BPM)… pluck any string 4 times cleanly on each click.`);
+    try {
+      const res = await runBeatSyncCalibration({
+        deviceId: s.deviceId || undefined,
+        noiseFloor: s.noiseFloor,
+        bpm: s.bpm,
+        volume: s.metVolume,
+        signal: ctrl.signal,
+        onProgress: (label, count, total) => {
+          if (ctrl.signal.aborted) return;
+          if (label === 'COUNT IN…') setMsg(`Count-in… pluck on the next ${total} clicks`);
+          else if (count < total) setMsg(`Listening (${count}/${total} captured) — keep plucking on each click`);
+        },
+      });
+      if (ctrl.signal.aborted) return;
+      if (res) {
+        s.set({ beatOffsetMs: res.offsetMs });
+        setMsg(`Beat sync saved: ${res.offsetMs >= 0 ? '+' : ''}${res.offsetMs} ms (from ${res.samples.length} plucks).`);
+      } else {
+        setMsg('Could not detect enough plucks on the beat. Check mic input level and try again.');
+      }
+      setCal('done');
+    } catch (e) {
+      if (!ctrl.signal.aborted) {
+        setMsg((e as Error).message);
+        setCal('done');
+      }
+    } finally {
+      if (syncAbortRef.current === ctrl) syncAbortRef.current = null;
+    }
   }
 
   return (
@@ -149,13 +195,35 @@ export function Settings() {
             <span className="tele-cap">LATENCY OFFSET</span>
             <div className="tele-val">{s.latencyMs} ms</div>
           </div>
+          <div className="tele-screen setup-tele setup-tele-beat">
+            <span className="tele-cap">BEAT SYNC</span>
+            <div className="setup-beat-ctrl">
+              <button
+                type="button"
+                className="sq-step mini beat-nudge"
+                aria-label="Decrease beat sync offset by 5 ms"
+                onClick={() => s.set({ beatOffsetMs: Math.max(-50, s.beatOffsetMs - 5) })}
+              >
+                −
+              </button>
+              <div className="tele-val">{s.beatOffsetMs >= 0 ? '+' : ''}{s.beatOffsetMs} ms</div>
+              <button
+                type="button"
+                className="sq-step mini beat-nudge"
+                aria-label="Increase beat sync offset by 5 ms"
+                onClick={() => s.set({ beatOffsetMs: Math.min(300, s.beatOffsetMs + 5) })}
+              >
+                +
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="notes-bay hero-notes setup-status-bay">
           <span className="tele-cap">CALIBRATION STATUS</span>
           <div className="notes-bay-items">
-            <span className={`chip ${cal === 'latency-go' ? 'good' : 'neutral'}`}>
-              {msg || 'Ready — run calibration to measure room noise and input latency.'}
+            <span className={`chip ${cal === 'latency-go' || cal === 'sync' ? 'good' : 'neutral'}`}>
+              {msg || 'Ready — calibrate room noise/latency or run 4-beat metronome sync.'}
             </span>
           </div>
           {cal === 'noise' && <LedBar value={Math.min(1, level * 20)} />}
@@ -168,7 +236,15 @@ export function Settings() {
             disabled={cal !== 'idle' && cal !== 'done'}
             onClick={() => void calibrate()}
           >
-            {cal !== 'idle' && cal !== 'done' ? 'CALIBRATING…' : 'CALIBRATE ▶'}
+            {cal !== 'idle' && cal !== 'done' && cal !== 'sync' ? 'CALIBRATING…' : 'CALIBRATE ▶'}
+          </button>
+          <button
+            type="button"
+            className="hw-action amber"
+            disabled={cal !== 'idle' && cal !== 'done' && cal !== 'sync'}
+            onClick={() => void syncBeat()}
+          >
+            {cal === 'sync' ? 'STOP SYNC ■' : 'SYNC BEAT ▶'}
           </button>
           <button type="button" className="hw-action cream" onClick={() => void exportBackup()}>
             EXPORT BACKUP

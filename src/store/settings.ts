@@ -44,6 +44,8 @@ interface SettingsState {
   maxFret: number;
   /** Reaction offset (ms) measured by calibration, subtracted from reaction time. */
   latencyMs: number;
+  /** Audio round-trip offset (ms) subtracted before scoring metronome beat alignment. */
+  beatOffsetMs: number;
   /** Measured RMS noise floor; onset threshold is derived from it. */
   noiseFloor: number;
   /** Local multi-user profiles (username only, no auth needed) */
@@ -86,6 +88,7 @@ export const useSettings = create<SettingsState>()(
       limitSec: 5,
       maxFret: 12,
       latencyMs: 0,
+      beatOffsetMs: 55,
       noiseFloor: 0.005,
       users: [DEFAULT_USER],
       activeUserId: 'default',

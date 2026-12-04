@@ -46,6 +46,7 @@ export interface AttemptResult {
 }
 
 export type Strictness = 'relaxed' | 'normal' | 'strict';
+export const ON_BEAT_TOL_MS = 85;
 
 interface Tolerances {
   fullCents: number; // pitch scores 100 within this many cents
@@ -254,7 +255,7 @@ export function buildLiveCoach(
   else if (clar >= 82) good.push('Clean tone');
   else if (sust >= 85) good.push('Solid ring');
 
-  if (opts.beatOffsetMs != null && Math.abs(opts.beatOffsetMs) <= 70) {
+  if (opts.beatOffsetMs != null && Math.abs(opts.beatOffsetMs) <= ON_BEAT_TOL_MS) {
     good.push('On beat');
   }
 
@@ -285,12 +286,12 @@ export function buildLiveCoach(
   if (opts.timeLimitMs && res.timing < 60) {
     fix.push(`Slow ${(res.reactionMs / 1000).toFixed(1)}s — aim faster`);
   }
-  if (opts.beatOffsetMs != null && Math.abs(opts.beatOffsetMs) > 70) {
+  if (opts.beatOffsetMs != null && Math.abs(opts.beatOffsetMs) > ON_BEAT_TOL_MS) {
     fix.push(`${opts.beatOffsetMs > 0 ? 'Late' : 'Early'} ${Math.round(Math.abs(opts.beatOffsetMs))}ms on beat`);
   }
   if (opts.hinted) fix.push('Try without hint');
 
-  return { good: good.slice(0, 3), fix: fix.slice(0, 2) };
+  return { good: good.slice(0, opts.beatOffsetMs != null ? 4 : 3), fix: fix.slice(0, 2) };
 }
 
 export function buildSessionPulse(

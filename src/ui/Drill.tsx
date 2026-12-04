@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { engine } from '../audio/engine';
 import { metronome } from '../audio/metronome';
+import { runBeatSyncCalibration } from '../audio/beatSync';
 import { OnsetDetector } from '../audio/onset';
-import { buildLiveCoach, buildSessionPulse, scoreAttempt, type AttemptResult, type LiveCoach, type ScoreFrame } from '../drill/scoring';
+import { buildLiveCoach, buildSessionPulse, ON_BEAT_TOL_MS, scoreAttempt, type AttemptResult, type LiveCoach, type ScoreFrame } from '../drill/scoring';
 import { isUnlocked, LEVELS, type Level, type Step } from '../drill/levels';
 import type { PlanStep, StepKind } from '../drill/lessons';
 import { cellKey, newCell, reviewCell, type Cell } from '../drill/cells';
@@ -72,6 +73,8 @@ export function Drill() {
   const [beat, setBeat] = useState<{ n: number; accent: boolean; seq: number } | null>(null);
   const [metRunning, setMetRunning] = useState(false);
   const [liveVerdict, setLiveVerdict] = useState<'pass' | 'fail' | null>(null);
+  const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const syncAbortRef = useRef<AbortController | null>(null);
 
   const st = useRef({
     phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, promptT: 0, onsetT: 0,
@@ -159,11 +162,11 @@ export function Drill() {
     if (r.hinted) res.feedback.push('Hint used');
     let beatOff: number | null = null;
     if (onsetT !== null && cfg.metronomeOn && metronome.running) {
-      const off = metronome.offsetFromBeat(onsetT);
+      const off = metronome.offsetFromBeat(onsetT, cfg.beatOffsetMs);
       if (off !== null) {
         beatOff = off;
         const a = Math.abs(off);
-        res.feedback.push(a <= 70 ? `On beat (${off > 0 ? '+' : ''}${off.toFixed(0)}ms)` : `${off > 0 ? 'Late' : 'Early'} ${a.toFixed(0)}ms`);
+        res.feedback.push(a <= ON_BEAT_TOL_MS ? `On beat (${off > 0 ? '+' : ''}${off.toFixed(0)}ms)` : `${off > 0 ? 'Late' : 'Early'} ${a.toFixed(0)}ms`);
       }
     }
     r.beatOff = beatOff;
@@ -209,7 +212,6 @@ export function Drill() {
     return engine.subscribe((f) => {
       const r = st.current;
       const cfg = useSettings.getState();
-      if (cfg.metronomeOn && metronome.isBlanked(f.t)) return;
       if (r.phase === 'prep') {
         r.onset.track(f);
         return;
@@ -262,7 +264,7 @@ export function Drill() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => () => { clearPrepTimer(); void engine.stop(); metronome.stop(); }, []);
+  useEffect(() => () => { syncAbortRef.current?.abort(); clearPrepTimer(); void engine.stop(); metronome.stop(); }, []);
   useEffect(() => metronome.subscribe((n, accent) => {
     setMetRunning(metronome.running);
     setBeat((prev) => ({ n, accent, seq: (prev?.seq ?? 0) + 1 }));
@@ -303,6 +305,9 @@ export function Drill() {
   async function start(lv: Level, forceFresh = false) {
     if (startingRef.current) return;
     startingRef.current = true;
+    syncAbortRef.current?.abort();
+    syncAbortRef.current = null;
+    setSyncStatus(null);
     try {
       if (lv.kind === 'primer') {
         setLevel(lv);
@@ -392,6 +397,53 @@ export function Drill() {
       beginStep(flat[0]);
     } finally {
       startingRef.current = false;
+    }
+  }
+
+  async function toggleBeatSync() {
+    if (syncAbortRef.current) {
+      syncAbortRef.current.abort();
+      syncAbortRef.current = null;
+      setSyncStatus(null);
+      setMetRunning(false);
+      setBeat(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    syncAbortRef.current = ctrl;
+    setSyncStatus('COUNT IN…');
+    try {
+      const res = await runBeatSyncCalibration({
+        deviceId: settings.deviceId || undefined,
+        noiseFloor: settings.noiseFloor,
+        bpm: settings.bpm,
+        volume: settings.metVolume,
+        signal: ctrl.signal,
+        onProgress: (label) => {
+          if (!ctrl.signal.aborted) setSyncStatus(label);
+        },
+      });
+      if (!ctrl.signal.aborted && res) {
+        settings.set({ beatOffsetMs: res.offsetMs });
+        setSyncStatus(`SAVED ${res.offsetMs >= 0 ? '+' : ''}${res.offsetMs}ms`);
+        window.setTimeout(() => {
+          setSyncStatus((cur) => (cur?.startsWith('SAVED ') ? null : cur));
+        }, 1600);
+      } else if (!ctrl.signal.aborted) {
+        setSyncStatus('NO PLUCKS');
+        window.setTimeout(() => {
+          setSyncStatus((cur) => (cur === 'NO PLUCKS' ? null : cur));
+        }, 1600);
+      }
+    } catch (e) {
+      if (!ctrl.signal.aborted) {
+        setError((e as Error).message);
+        setSyncStatus(null);
+      }
+    } finally {
+      if (syncAbortRef.current === ctrl) syncAbortRef.current = null;
+      setMetRunning(false);
+      setBeat(null);
     }
   }
 
@@ -829,6 +881,15 @@ export function Drill() {
           <div className="drawer-metro-bar">
             <header className="metro-subhead">
               <span>METRONOME</span>
+              <button
+                type="button"
+                className={`head-toggle metro-sync-btn ${syncStatus && !syncStatus.startsWith('SAVED') && syncStatus !== 'NO PLUCKS' ? 'syncing' : ''}`}
+                disabled={isRunning}
+                title="Measure and compensate your audio latency against 4 clicks"
+                onClick={() => void toggleBeatSync()}
+              >
+                {syncStatus ?? `SYNC ${settings.beatOffsetMs >= 0 ? '+' : ''}${settings.beatOffsetMs}ms`}
+              </button>
             </header>
 
             <div className="kgrid session metro-grid-2row">

@@ -1,4 +1,29 @@
 /**
+ * Compute the signed timing offset (ms) of time `t` (performance.now clock) relative
+ * to the nearest beat in `beats`, after subtracting audio round-trip `compensationMs`.
+ * Positive = late, negative = early, always normalized into (-interval/2, +interval/2].
+ */
+export function computeBeatOffset(
+  t: number,
+  beats: readonly number[],
+  bpm: number,
+  compensationMs = 0,
+): number | null {
+  if (!beats.length || bpm <= 0) return null;
+  const interval = 60000 / bpm;
+  const adj = t - compensationMs;
+  let best = adj - beats[0];
+  for (let i = 1; i < beats.length; i++) {
+    const diff = adj - beats[i];
+    if (Math.abs(diff) < Math.abs(best)) best = diff;
+  }
+  let off = best % interval;
+  if (off > interval / 2) off -= interval;
+  if (off < -interval / 2) off += interval;
+  return off;
+}
+
+/**
  * Metronome with a look-ahead scheduler (precise clicks regardless of UI jank).
  * Beat times are also exposed on the performance.now() clock so the drill can
  * compare when a note was played against the click.
@@ -39,11 +64,17 @@ export class Metronome {
     while (this.nextBeatAudio < ctx.currentTime + 0.12) {
       const accent = this.beatIndex % this.beatsPerBar === 0;
       this.click(this.nextBeatAudio, accent);
-      // audio-clock time -> performance.now() clock (include output latency)
-      const lat = (ctx.outputLatency || ctx.baseLatency || 0);
-      const perf = performance.now() + (this.nextBeatAudio - ctx.currentTime + lat) * 1000;
+      // Map audio-clock time to performance.now() using hardware output timestamp when valid
+      const ts = typeof ctx.getOutputTimestamp === 'function' ? ctx.getOutputTimestamp() : null;
+      let perf: number;
+      if (ts && ts.performanceTime && ts.performanceTime > 0 && ts.contextTime && ts.contextTime > 0) {
+        perf = ts.performanceTime + (this.nextBeatAudio - ts.contextTime) * 1000;
+      } else {
+        const lat = (ctx.outputLatency || ctx.baseLatency || 0);
+        perf = performance.now() + (this.nextBeatAudio - ctx.currentTime + lat) * 1000;
+      }
       this.beats.push(perf);
-      if (this.beats.length > 16) this.beats.shift();
+      if (this.beats.length > 32) this.beats.shift();
       const idx = this.beatIndex;
       window.setTimeout(() => this.listeners.forEach((l) => l(idx, accent)), Math.max(0, perf - performance.now()));
       this.nextBeatAudio += 60 / this.bpm;
@@ -76,14 +107,8 @@ export class Metronome {
   }
 
   /** Signed offset (ms) of time t (performance.now clock) from the nearest click; + = late. */
-  offsetFromBeat(t: number): number | null {
-    const past = this.beats.filter((b) => b <= t + 500);
-    if (!past.length) return null;
-    const interval = 60000 / this.bpm;
-    const last = past[past.length - 1];
-    let off = (t - last) % interval;
-    if (off > interval / 2) off -= interval;
-    return off;
+  offsetFromBeat(t: number, compensationMs = 0): number | null {
+    return computeBeatOffset(t, this.beats, this.bpm, compensationMs);
   }
 
   subscribe(l: (beat: number, accent: boolean) => void) {
