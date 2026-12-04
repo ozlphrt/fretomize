@@ -26,6 +26,7 @@ import { TopLevelBar } from './TopLevelBar';
 type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
 const PREP_MS = 900;
 const COLLECT_MS = 700;
+const GUITAR_COLLECT_MS = 520;
 const LEARN_MAX_LIMIT_MS = 8000;
 
 interface FlatStep extends Step {
@@ -122,7 +123,7 @@ export function Drill() {
     r.extra = 0;
     r.beatOff = null;
     r.liveVerdict = null;
-    r.onset = new OnsetDetector(onsetMinLevel(cfg.noiseFloor));
+    r.onset = new OnsetDetector(onsetMinLevel(cfg.noiseFloor, getTuning(cfg.tuningId).category));
     r.phase = 'prep';
     if (s.kind === 'intro' || !cfg.timed || r.relaxedTiming) r.limitMs = null;
     else if (r.lesson && s.position) {
@@ -137,7 +138,8 @@ export function Drill() {
     const token = prepTokenRef.current;
     const openListenGate = () => {
       if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
-      st.current.onset = new OnsetDetector(onsetMinLevel(useSettings.getState().noiseFloor));
+      const liveCfg = useSettings.getState();
+      st.current.onset = new OnsetDetector(onsetMinLevel(liveCfg.noiseFloor, getTuning(liveCfg.tuningId).category));
       st.current.promptT = performance.now();
       st.current.phase = 'listen';
       setRemaining(1);
@@ -353,7 +355,8 @@ export function Drill() {
         if (r.onset.push(f) && f.t - r.onsetT < 450 && r.valley < r.peak * 0.45 && f.rms > r.valley * 1.75) {
           r.extra++;
         }
-        if (f.t - r.onsetT >= COLLECT_MS) {
+        const collectMs = getTuning(cfg.tuningId).category === 'guitar' ? GUITAR_COLLECT_MS : COLLECT_MS;
+        if (f.t - r.onsetT >= collectMs) {
           finish(r.onsetT);
         } else {
           const pitched = r.frames.filter((fr) => fr.freq && fr.t - r.onsetT >= 60);
@@ -431,7 +434,7 @@ export function Drill() {
         return;
       }
       try {
-        await engine.start(settings.deviceId || undefined);
+        await engine.start(settings.deviceId || undefined, tuning.category);
       } catch (e) {
         setError((e as Error).message);
         return;
@@ -545,6 +548,7 @@ export function Drill() {
       const res = await runBeatSyncCalibration({
         deviceId: settings.deviceId || undefined,
         noiseFloor: settings.noiseFloor,
+        mode: tuning.category,
         bpm: settings.bpm,
         volume: settings.metVolume,
         signal: ctrl.signal,

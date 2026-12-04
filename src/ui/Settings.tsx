@@ -86,8 +86,9 @@ export function Settings() {
 
   async function calibrate() {
     cancel.current = false;
+    const mode = getTuning(s.tuningId).category;
     try {
-      await engine.start(s.deviceId || undefined);
+      await engine.start(s.deviceId || undefined, mode);
     } catch (e) {
       setMsg((e as Error).message);
       return;
@@ -104,7 +105,7 @@ export function Settings() {
     s.set({ noiseFloor: floor });
 
     // 2) reaction latency: play any note as soon as you see the cue (3 times)
-    const det = new OnsetDetector(onsetMinLevel(floor));
+    const det = new OnsetDetector(onsetMinLevel(floor, mode));
     const samples: number[] = [];
     for (let i = 0; i < 3 && !cancel.current; i++) {
       setCal('latency-wait');
@@ -150,6 +151,7 @@ export function Settings() {
       const res = await runBeatSyncCalibration({
         deviceId: s.deviceId || undefined,
         noiseFloor: s.noiseFloor,
+        mode: getTuning(s.tuningId).category,
         bpm: s.bpm,
         volume: s.metVolume,
         signal: ctrl.signal,

@@ -1,4 +1,4 @@
-import { engine } from './engine';
+import { engine, type EngineMode } from './engine';
 import { metronome } from './metronome';
 import { OnsetDetector } from './onset';
 import { onsetMinLevel } from '../store/settings';
@@ -6,6 +6,7 @@ import { onsetMinLevel } from '../store/settings';
 export interface BeatSyncOptions {
   deviceId?: string;
   noiseFloor: number;
+  mode?: EngineMode;
   bpm?: number;
   volume?: number;
   plucks?: number;
@@ -31,7 +32,8 @@ export async function runBeatSyncCalibration(opts: BeatSyncOptions): Promise<Bea
 
   if (signal?.aborted) return null;
 
-  await engine.start(opts.deviceId || undefined);
+  const mode = opts.mode ?? 'bass';
+  await engine.start(opts.deviceId || undefined, mode);
   let unsubBeat: (() => void) | undefined;
   let unsubAudio: (() => void) | undefined;
   let abortTimer: number | null = null;
@@ -66,7 +68,7 @@ export async function runBeatSyncCalibration(opts: BeatSyncOptions): Promise<Bea
 
     if (signal?.aborted) return null;
 
-    const det = new OnsetDetector(onsetMinLevel(opts.noiseFloor), 2.5, 320);
+    const det = new OnsetDetector(onsetMinLevel(opts.noiseFloor, mode), 2.5, 320);
     const samples: number[] = [];
     opts.onProgress?.(`PLUCK 1/${plucks}`, 0, plucks);
 

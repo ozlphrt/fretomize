@@ -1,5 +1,7 @@
 import workletUrl from './analyser.worklet.ts?worker&url';
 
+export type EngineMode = 'bass' | 'guitar';
+
 export interface Frame {
   t: number; // performance.now() ms at message arrival
   freq: number | null;
@@ -17,6 +19,9 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private node: AudioWorkletNode | null = null;
+  private hp: BiquadFilterNode | null = null;
+  private lp1: BiquadFilterNode | null = null;
+  private lp2: BiquadFilterNode | null = null;
   private listeners = new Set<Listener>();
 
   static async listInputs(): Promise<MediaDeviceInfo[]> {
@@ -24,7 +29,29 @@ export class AudioEngine {
     return devs.filter((d) => d.kind === 'audioinput');
   }
 
-  async start(deviceId?: string): Promise<void> {
+  private applyFilters(mode: EngineMode) {
+    if (!this.hp || !this.lp1 || !this.lp2) return;
+    if (mode === 'guitar') {
+      // Trim sub-bass 50/60 Hz pickup hum while passing upper guitar harmonics for clearer MPM tracking
+      this.hp.frequency.value = 62;
+      this.hp.Q.value = 0.7;
+      this.lp1.frequency.value = 2200;
+      this.lp2.frequency.value = 2200;
+    } else {
+      // Bass range: keep fundamentals down to B0 (30.9 Hz) while rejecting metronome clicks
+      this.hp.frequency.value = 20;
+      this.hp.Q.value = 0.5;
+      this.lp1.frequency.value = 1400;
+      this.lp2.frequency.value = 1400;
+    }
+  }
+
+  setMode(mode: EngineMode): void {
+    this.applyFilters(mode);
+    this.node?.port.postMessage({ mode });
+  }
+
+  async start(deviceId?: string, mode: EngineMode = 'bass'): Promise<void> {
     await this.stop();
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -37,15 +64,23 @@ export class AudioEngine {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     await this.ctx.audioWorklet.addModule(workletUrl);
     const src = this.ctx.createMediaStreamSource(this.stream);
-    // Band-limit to the bass range: removes DC/rumble and rejects metronome clicks and
-    // other high-frequency content before analysis.
     const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass'; hp.frequency.value = 20; hp.Q.value = 0.5;
+    hp.type = 'highpass';
     const lp1 = this.ctx.createBiquadFilter();
-    lp1.type = 'lowpass'; lp1.frequency.value = 1400; lp1.Q.value = 0.7;
+    lp1.type = 'lowpass';
+    lp1.Q.value = 0.7;
     const lp2 = this.ctx.createBiquadFilter();
-    lp2.type = 'lowpass'; lp2.frequency.value = 1400; lp2.Q.value = 0.7;
-    this.node = new AudioWorkletNode(this.ctx, 'fretomize-analyser', { numberOfOutputs: 0 });
+    lp2.type = 'lowpass';
+    lp2.Q.value = 0.7;
+    this.hp = hp;
+    this.lp1 = lp1;
+    this.lp2 = lp2;
+    this.applyFilters(mode);
+
+    this.node = new AudioWorkletNode(this.ctx, 'fretomize-analyser', {
+      numberOfOutputs: 0,
+      processorOptions: { mode },
+    });
     this.node.port.onmessage = (e: MessageEvent<Omit<Frame, 't'>>) => {
       const frame: Frame = { t: performance.now(), ...e.data };
       this.listeners.forEach((l) => l(frame));
@@ -63,6 +98,12 @@ export class AudioEngine {
     this.node?.port.close();
     this.node?.disconnect();
     this.node = null;
+    this.hp?.disconnect();
+    this.lp1?.disconnect();
+    this.lp2?.disconnect();
+    this.hp = null;
+    this.lp1 = null;
+    this.lp2 = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     await this.ctx?.close();

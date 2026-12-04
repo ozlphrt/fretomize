@@ -275,6 +275,8 @@ export const useSettings = create<SettingsState>()(
   ),
 );
 
-export function onsetMinLevel(noiseFloor: number): number {
-  return Math.max(0.012, noiseFloor * 4);
+export function onsetMinLevel(noiseFloor: number, mode: 'bass' | 'guitar' = 'bass'): number {
+  return mode === 'guitar'
+    ? Math.max(0.006, noiseFloor * 3.2)
+    : Math.max(0.012, noiseFloor * 4);
 }

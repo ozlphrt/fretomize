@@ -361,6 +361,10 @@ export function Tuner() {
 
   useEffect(() => () => void engine.stop(), []);
 
+  useEffect(() => {
+    if (running) engine.setMode(tuning.category);
+  }, [running, tuning.category]);
+
   async function toggle() {
     try {
       if (running) {
@@ -368,7 +372,7 @@ export function Tuner() {
         setRunning(false);
         setReading(null);
       } else {
-        await engine.start(deviceId || undefined);
+        await engine.start(deviceId || undefined, tuning.category);
         setRunning(true);
       }
       setError('');
