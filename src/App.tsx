@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { useSettings } from './store/settings';
 import { Tuner } from './ui/Tuner';
 import { Drill } from './ui/Drill';
+import { Jam } from './ui/Jam';
 import { Settings } from './ui/Settings';
 import { Progress } from './ui/Progress';
 import './App.css';
 import './theme-synth.css';
 import './theme-light.css';
 
-type ModalId = 'tuner' | 'progress' | 'settings' | null;
+type ModalId = 'jam' | 'tuner' | 'progress' | 'settings' | null;
 
 export default function App() {
   const [modal, setModal] = useState<ModalId>(null);
@@ -134,6 +135,9 @@ export default function App() {
           >
             PLAYER
           </button>
+          <button data-tab="jam" className={`hw-tab ${modal === 'jam' ? 'active' : ''}`} onClick={() => toggleModal('jam')}>
+            JAM
+          </button>
           <button data-tab="tuner" className={`hw-tab ${modal === 'tuner' ? 'active' : ''}`} onClick={() => toggleModal('tuner')}>
             TUNER
           </button>
@@ -173,6 +177,8 @@ export default function App() {
 
       {modal === null ? (
         <Drill />
+      ) : modal === 'jam' ? (
+        <Jam key="j" />
       ) : modal === 'tuner' ? (
         <Tuner key="t" />
       ) : modal === 'progress' ? (

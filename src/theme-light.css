@@ -1320,3 +1320,127 @@ html[data-theme="light"] .nm-sc-track {
   background: #cfc8ba;
   border-color: #a49c8d;
 }
+
+
+/* ---------- Play-Along JAM Console (Light Theme) ---------- */
+html[data-theme="light"] .jam-title,
+html[data-theme="light"] .jam-mix-val {
+  color: #1c1f24;
+}
+
+html[data-theme="light"] .jam-custom-bar {
+  background: #e5e0d5;
+  border-color: #b5ae9f;
+  color: #4a453d;
+}
+
+html[data-theme="light"] .jam-crt-foot {
+  background: #e3dccf;
+  border-color: #bfb6a5;
+  box-shadow: inset 0 .08rem .22rem rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"] .jam-eval.idle { color: #543e24; }
+html[data-theme="light"] .jam-eval.good { color: #086331; }
+html[data-theme="light"] .jam-eval.mid { color: #8f4200; }
+html[data-theme="light"] .jam-eval.bad { color: #a31b11; }
+
+html[data-theme="light"] .jam-beat-dots i {
+  background: rgba(110, 68, 18, .18);
+  border-color: rgba(110, 68, 18, .34);
+}
+
+html[data-theme="light"] .jam-beat-dots i.on {
+  background: #d97312;
+  border-color: #7c3804;
+  box-shadow: 0 0 .4rem rgba(217, 115, 18, .55);
+}
+
+html[data-theme="light"] .jam-beat-dots i.on.downbeat {
+  background: #16994b;
+  border-color: #0b5c2c;
+  box-shadow: 0 0 .4rem rgba(22, 153, 75, .55);
+}
+
+html[data-theme="light"] .jam-mode-seg button {
+  background: linear-gradient(180deg, #ece9e2, #d1cbc0) !important;
+  color: #1c1f24 !important;
+}
+
+html[data-theme="light"] .jam-mode-seg button.active {
+  background: radial-gradient(circle at 50% 35%, #ffeaa8, #f8aa34 55%, #d6680c) !important;
+  color: #260f00 !important;
+}
+
+html[data-theme="light"] .jam-chord-chip {
+  background: rgba(250, 244, 232, .8);
+  border-color: #bfa984;
+  color: #4f3922;
+}
+
+html[data-theme="light"] .jam-chord-chip.active {
+  background: radial-gradient(circle at 50% 35%, #ffe6aa, #f2aa3c);
+  border-color: #a85605;
+  color: #281100;
+  box-shadow: 0 0 .45rem rgba(210, 114, 14, .3);
+}
+
+html[data-theme="light"] .jam-guide-info {
+  background: rgba(250, 244, 232, .75);
+  border-color: #bfa984;
+  color: #4f3922;
+}
+
+html[data-theme="light"] .jam-guide-info b {
+  color: #8c3e00;
+}
+
+html[data-theme="light"] .jam-legend i {
+  border-color: rgba(0, 0, 0, .28);
+}
+
+html[data-theme="light"] .jam-scrub-track {
+  background: #cfc6b5;
+  border-color: #a69578;
+}
+
+html[data-theme="light"] .jam-scrub-fill {
+  background: linear-gradient(90deg, #cf6708, #f29a24);
+}
+
+html[data-theme="light"] .jam-time-readout {
+  color: #5c3d1e;
+}
+
+html[data-theme="light"] .jam-speed-seg {
+  border-color: #8a8478;
+  box-shadow: 0 0 0 1px #bdb6a9;
+}
+
+html[data-theme="light"] .module .jam-speed-seg button {
+  background: linear-gradient(180deg, #ece9e2, #d1cbc0) !important;
+  color: #1c1f24 !important;
+}
+
+html[data-theme="light"] .module .jam-speed-seg button + button {
+  border-left-color: #9d9689 !important;
+}
+
+html[data-theme="light"] .module .jam-speed-seg button.active {
+  background: radial-gradient(circle at 50% 35%, #ffeaa8, #f8aa34 55%, #d6680c) !important;
+  color: #281000 !important;
+}
+
+html[data-theme="light"] .jam-mixer-bar {
+  background: linear-gradient(180deg, #d8d3c9, #cec9be);
+  border-color: #b0a99d;
+  box-shadow: inset 0 .1rem .28rem rgba(0, 0, 0, .08), 0 .12rem .26rem rgba(0, 0, 0, .1);
+}
+
+html[data-theme="light"] .jam-mix-val {
+  color: #873b00;
+}
+
+html[data-theme="light"] .jam-vol-ctrl input[type="range"] {
+  accent-color: #cf6708;
+}
