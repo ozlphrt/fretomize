@@ -30,6 +30,10 @@ interface Props {
   animKey?: string;
   /** optional hover callback for interactive inspection on the Progress Map */
   onHover?: (p: Position | null) => void;
+  /** optional click/tap callback for opening detailed analysis of a position */
+  onSelect?: (p: Position) => void;
+  /** currently inspected position to highlight with an outer focus ring */
+  selected?: Position | null;
 }
 
 /** Rosewood-style horizontal fretboard; highest string on top. */
@@ -47,6 +51,8 @@ export function Fretboard({
   activeString,
   animKey,
   onHover,
+  onSelect,
+  selected,
 }: Props) {
   const names = accidental === 'flat' ? FLAT_NAMES : SHARP_NAMES;
   const n = tuning.strings.length;
@@ -194,20 +200,48 @@ export function Fretboard({
         const fill = colorAt ? colorAt(p) : colorFor ? colorFor(((p.midi % 12) + 12) % 12) : '#3ddc84';
         const label = names[((p.midi % 12) + 12) % 12];
         const fs = +(dotR * (label.length > 1 ? 1.04 : 1.2)).toFixed(1);
+        const isSelected = Boolean(selected && selected.string === p.string && selected.fret === p.fret);
+        const interactive = Boolean(onHover || onSelect);
         return (
           <g
             key={`${p.string}-${p.fret}`}
+            data-pos={`${p.string}-${p.fret}`}
             filter="url(#glow)"
-            style={onHover ? { cursor: 'pointer' } : undefined}
+            style={interactive ? { cursor: 'pointer' } : undefined}
+            role={onSelect ? 'button' : undefined}
+            tabIndex={onSelect ? 0 : undefined}
+            aria-label={onSelect ? `${tuning.stringNames[p.string]} string fret ${p.fret}, ${label}` : undefined}
             onMouseEnter={onHover ? () => onHover(p) : undefined}
+            onClick={onSelect ? () => onSelect(p) : undefined}
+            onKeyDown={
+              onSelect
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelect(p);
+                    }
+                  }
+                : undefined
+            }
           >
+            {isSelected && (
+              <circle
+                cx={cx(p.fret)}
+                cy={y(p.string)}
+                r={dotR + 4.2}
+                fill="none"
+                stroke="#ffbe4d"
+                strokeWidth={2.4}
+                opacity={0.95}
+              />
+            )}
             <circle
               cx={cx(p.fret)}
               cy={y(p.string)}
               r={dotR}
               fill={fill}
-              stroke={ring ? '#fff' : 'rgba(255,255,255,.6)'}
-              strokeWidth={ring ? 2.2 : 1.2}
+              stroke={ring || isSelected ? '#fff' : 'rgba(255,255,255,.6)'}
+              strokeWidth={ring || isSelected ? 2.2 : 1.2}
             />
             {labels && (
               <text

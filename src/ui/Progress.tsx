@@ -11,8 +11,9 @@ import {
   type CellStatus,
 } from '../drill/cells';
 import { getLevels } from '../drill/levels';
+import { analyzePosition } from '../drill/cellAnalysis';
 import { getTuning, stringDisplayName, type Position } from '../music/fretboard';
-import { FLAT_NAMES, noteName, SHARP_NAMES } from '../music/notes';
+import { FLAT_NAMES, isNatural, noteName, SHARP_NAMES } from '../music/notes';
 import {
   loadAttempts,
   loadCells,
@@ -22,6 +23,7 @@ import {
 } from '../store/db';
 import { useSettings } from '../store/settings';
 import { Fretboard } from './Fretboard';
+import { NoteDetailModal } from './NoteDetailModal';
 
 const FRETS = 13; // 0..12
 const NATURAL_SET = new Set([0, 2, 4, 5, 7, 9, 11]);
@@ -43,13 +45,14 @@ function weakColor(c: Cell | undefined, now: number): string {
   return '#22b862';
 }
 
-export function Progress() {
+export function Progress({ onOpenPlayer }: { onOpenPlayer?: () => void } = {}) {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
   const [cells, setCells] = useState<Record<string, Cell>>({});
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);
   const [lens, setLens] = useState<MapLens>('mastery');
   const [hovered, setHovered] = useState<Position | null>(null);
+  const [selectedPos, setSelectedPos] = useState<Position | null>(null);
 
   // User profile creation & stat-reset confirmation states
   const [addingUser, setAddingUser] = useState(false);
@@ -60,6 +63,7 @@ export function Progress() {
 
   useEffect(() => {
     let alive = true;
+    setSelectedPos(null);
     void Promise.all([loadCells(tuning.id), loadAttempts(tuning.id)]).then(([c, a]) => {
       if (!alive) return;
       setCells(c);
@@ -100,7 +104,18 @@ export function Progress() {
   }
 
   function launchWeakestDrill() {
+    setSelectedPos(null);
     settings.set({ lastGroup: 'practice', selectedLevelId: 'focus' });
+    onOpenPlayer?.();
+  }
+
+  function launchWholeNeckDrill(midi: number) {
+    setSelectedPos(null);
+    settings.set({
+      lastGroup: 'practice',
+      selectedLevelId: isNatural(midi) ? 'every-pos-nat' : 'every-pos-all',
+    });
+    onOpenPlayer?.();
   }
 
   const all: Position[] = [];
@@ -416,6 +431,8 @@ export function Progress() {
             accidental={settings.accidental}
             colorAt={colorForCell}
             onHover={setHovered}
+            onSelect={setSelectedPos}
+            selected={selectedPos}
           />
           <div className="map-neck-footer">
             <span className="map-hover-readout">
@@ -425,7 +442,7 @@ export function Progress() {
                       ? `${hoveredAcc !== null ? Math.round(hoveredAcc * 100) + '% acc' : ''} · ${(hoveredCell.avgMs / 1000).toFixed(2)}s · ${cellStatus(hoveredCell).toUpperCase()}`
                       : 'NOT PLAYED YET'
                   }`
-                : 'Hover any fret dot to inspect position stats'}
+                : 'Hover to preview · Tap any note for detailed analysis'}
             </span>
             <div className="map-legend">
               {lens === 'mastery' ? (
@@ -477,8 +494,22 @@ export function Progress() {
                   const acc = recentAcc(c);
                   const pct = acc !== null ? Math.round(acc * 100) : null;
                   const tone = pct === null ? 'mid' : pct < 60 ? 'bad' : pct < 85 ? 'mid' : 'good';
+                  const focusPos: Position = { string: c.string, fret: c.fret, midi: c.midi };
                   return (
-                    <div key={c.key} className={`focus-card ${tone}`}>
+                    <div
+                      key={c.key}
+                      className={`focus-card clickable ${tone}`}
+                      role="button"
+                      tabIndex={0}
+                      title="Inspect detailed note analysis"
+                      onClick={() => setSelectedPos(focusPos)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedPos(focusPos);
+                        }
+                      }}
+                    >
                       <div className="fc-top">
                         <span className="fc-pos">{tuning.stringNames[c.string]}·f{c.fret}</span>
                         <span className="fc-note">{noteName(c.midi, settings.accidental)}</span>
@@ -625,6 +656,27 @@ export function Progress() {
           </div>
         </section>
       </div>
+
+      {selectedPos && (
+        <NoteDetailModal
+          analysis={analyzePosition({
+            position: selectedPos,
+            tuning,
+            cells,
+            attempts,
+            accidental: settings.accidental,
+            a4: settings.a4,
+            now,
+          })}
+          tuning={tuning}
+          accidental={settings.accidental}
+          a4={settings.a4}
+          onClose={() => setSelectedPos(null)}
+          onSelectPosition={setSelectedPos}
+          onPracticeWeakest={launchWeakestDrill}
+          onPracticeWholeNeck={() => launchWholeNeckDrill(selectedPos.midi)}
+        />
+      )}
     </div>
   );
 }

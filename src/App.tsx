@@ -176,7 +176,7 @@ export default function App() {
       ) : modal === 'tuner' ? (
         <Tuner key="t" />
       ) : modal === 'progress' ? (
-        <Progress key="p" />
+        <Progress key="p" onOpenPlayer={openPlayer} />
       ) : (
         <Settings key="s" />
       )}
