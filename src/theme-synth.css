@@ -2619,12 +2619,16 @@ label.file {
 /* Mode buttons styled identically to the RESUME backlit bevel button */
 .topbar .transport {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: .45rem;
   flex: none;
 }
 
 .topbar .transport button.hw-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   font-family: var(--rounded);
   font-weight: 800;
   font-size: .78rem;
@@ -8114,11 +8118,12 @@ button.top-lvl-screen {
   }
 }
 
-/* Compact vertical-sliders icon button for CONTROLS in the top bar */
+/* Compact vertical-sliders & theme icon buttons matching text tab height */
 .topbar .transport button.hw-tab.icon-tab {
   min-width: 2.35rem !important;
   width: 2.35rem !important;
   padding: 0 !important;
+  align-self: stretch;
   display: inline-flex !important;
   align-items: center;
   justify-content: center;

@@ -7,6 +7,12 @@ import { classifyRoomNoise, onsetRatioForGate, ROOM_GATES } from '../audio/roomF
 import { playHit, playLevelComplete, playMiss, playReferenceNote, playStageChange } from '../audio/sfx';
 import { formatSpokenCue, pickCoachFeedback, speakCue, speechSupported, stopSpeech, subscribeVoices } from '../audio/speech';
 import { initialRhythmStage, nextAdaptiveStage, type RhythmStage } from '../drill/adaptive';
+import {
+  createReinforceTracker,
+  recordReinforcePass,
+  scheduleMistakeReinforcement,
+  type ReinforceTracker,
+} from '../drill/reinforce';
 import { buildLiveCoach, buildSessionPulse, ON_BEAT_TOL_MS, scoreAttempt, type AttemptResult, type LiveCoach, type ScoreFrame } from '../drill/scoring';
 import { isUnlocked, getLevels, type Level, type Step } from '../drill/levels';
 import type { PlanStep, StepKind } from '../drill/lessons';
@@ -38,9 +44,10 @@ interface FlatStep extends Step {
   seg?: string;
   kind?: StepKind;
   reps?: number;
+  reinforced?: boolean;
 }
 
-interface LogEntry { seg: string; kind: StepKind | undefined; pass: boolean }
+interface LogEntry { seg: string; kind: StepKind | undefined; pass: boolean; reinforced?: boolean }
 
 export function Drill() {
   const settings = useSettings();
@@ -92,6 +99,7 @@ export function Drill() {
   const [metRunning, setMetRunning] = useState(false);
   const [liveVerdict, setLiveVerdict] = useState<'pass' | 'fail' | null>(null);
   const [adaptiveBanner, setAdaptiveBanner] = useState<{ text: string; tone: 'good' | 'neutral' } | null>(null);
+  const [reinforceNote, setReinforceNote] = useState<{ text: string; tone: 'good' | 'neutral' } | null>(null);
   const [coachSpeaking, setCoachSpeaking] = useState(false);
   const coachFinishedRef = useRef(false);
   const [noiseNote, setNoiseNote] = useState<string | null>(null);
@@ -107,6 +115,7 @@ export function Drill() {
     limitMs: null as number | null, hinted: false, lesson: false,
     relaxedTiming: false, levelRelaxed: false, levelPassed: false, rhythmStage: 'focus' as RhythmStage,
     streak: 0, missStreak: 0,
+    reinforce: createReinforceTracker() as ReinforceTracker,
     seg: new Map<string, { n: number; pass: number }>(), log: [] as LogEntry[],
   });
 
@@ -117,6 +126,7 @@ export function Drill() {
     clearPrepTimer();
     coachFinishedRef.current = false;
     setCoachSpeaking(false);
+    setReinforceNote(null);
     setNoiseNote(null);
     if (noiseTimerRef.current !== null) {
       window.clearTimeout(noiseTimerRef.current);
@@ -287,6 +297,38 @@ export function Drill() {
     const clean = res.pass && !r.hinted;
     r.streak = clean ? r.streak + 1 : 0;
     r.missStreak = clean ? 0 : r.missStreak + 1;
+
+    if (!clean) {
+      const { steps: nextSteps, scheduledCount } = scheduleMistakeReinforcement(
+        stepsRef.current,
+        idxRef.current,
+        r.reinforce,
+      );
+      if (scheduledCount > 0) {
+        setSteps(nextSteps);
+        stepsRef.current = nextSteps;
+        setReinforceNote({
+          text: 'Reinforcement queued — this note will return in a few steps',
+          tone: 'neutral',
+        });
+      } else {
+        setReinforceNote(null);
+      }
+    } else {
+      const { steps: nextSteps, recovered } = recordReinforcePass(
+        stepsRef.current,
+        idxRef.current,
+        r.reinforce,
+      );
+      if (nextSteps.length !== stepsRef.current.length) {
+        setSteps(nextSteps);
+        stepsRef.current = nextSteps;
+      }
+      setReinforceNote(
+        recovered ? { text: 'Recovered! Missed note locked back in', tone: 'good' } : null,
+      );
+    }
+
     scoredRef.current = [...scoredRef.current, res];
     setScored(scoredRef.current);
     const adv = nextAdaptiveStage({
@@ -361,7 +403,7 @@ export function Drill() {
         setCoachSpeaking(false);
       }
     }
-    r.log.push({ seg: s?.seg ?? '', kind: s?.kind, pass: clean });
+    r.log.push({ seg: s?.seg ?? '', kind: s?.kind, pass: clean, reinforced: s?.reinforced });
     if (s?.seg) {
       const g = r.seg.get(s.seg) ?? { n: 0, pass: 0 };
       g.n++;
@@ -540,6 +582,7 @@ export function Drill() {
       r.relaxedTiming = !!lv.relaxedTiming && !passed && initStage === 'focus';
       r.streak = 0;
       r.missStreak = 0;
+      r.reinforce = createReinforceTracker();
 
       // Auto-resume if there's an unfinished snapshot for this exact level
       const snap = !forceFresh ? loadSession<FlatStep>() : null;
@@ -658,14 +701,15 @@ export function Drill() {
     clearPrepTimer();
     coachFinishedRef.current = false;
     setCoachSpeaking(false);
+    setReinforceNote(null);
     const r = st.current;
-    let list = steps;
-    const cur = steps[idx];
-    if (cur?.kind === 'block' && cur.seg && steps[idx + 1]?.seg !== cur.seg) {
+    let list = stepsRef.current;
+    const cur = list[idx];
+    if (cur?.kind === 'block' && cur.seg && list[idx + 1]?.seg !== cur.seg) {
       const g = r.seg.get(cur.seg) ?? { n: 0, pass: 0 };
       const target = cur.reps ?? 6;
       if (g.pass < target && g.n < target * 2) {
-        list = [...steps.slice(0, idx + 1), { ...cur }, ...steps.slice(idx + 1)];
+        list = [...list.slice(0, idx + 1), { ...cur }, ...list.slice(idx + 1)];
         setSteps(list);
         stepsRef.current = list;
       }
@@ -673,7 +717,7 @@ export function Drill() {
     if (idx + 1 >= list.length) {
       r.phase = 'done';
       const log = r.log;
-      const finals = log.filter((l) => l.kind === 'final');
+      const finals = log.filter((l) => l.kind === 'final' || l.reinforced);
       const basis = (finals.length ? finals : log).slice(-8);
       const rate = basis.length ? basis.filter((l) => l.pass).length / basis.length : 0;
       const threshold = level?.passRate ?? PASS_RATE_TO_UNLOCK;
@@ -722,6 +766,7 @@ export function Drill() {
     }
     setLiveVerdict(null);
     setAdaptiveBanner(null);
+    setReinforceNote(null);
     void engine.stop();
     metronome.stop();
     setMetRunning(false);
@@ -883,7 +928,7 @@ export function Drill() {
 
   type InstrTone = 'good' | 'bad' | 'neutral';
   type CueItem = { label: string; value: string; tone: 'neutral' | 'good' | 'accent'; long?: boolean };
-  const sessionPulse = isRunning ? (adaptiveBanner ?? buildSessionPulse(scored)) : null;
+  const sessionPulse = isRunning ? (adaptiveBanner ?? reinforceNote ?? buildSessionPulse(scored)) : null;
   const instr: {
     cap: string;
     primary: string;
@@ -945,6 +990,7 @@ export function Drill() {
           primary,
           tone: result.pass ? 'good' : 'bad',
           coach,
+          pulse: reinforceNote,
         };
       }
       const cues: CueItem[] = (() => {
@@ -1018,20 +1064,30 @@ export function Drill() {
       }
       if (step.position) {
         const octRule = settings.strictOctave ? 'Exact octave' : 'Any octave';
-        const modeTag = step.kind === 'block' ? 'Repeat' : step.kind === 'final' ? 'Final check' : 'Recall';
-        const baseDetail = hasCustomPrompt
-          ? `${step.prompt} · ${modeTag}`
-          : step.position.fret === 0
-            ? `Open low octave · ${modeTag}`
-            : step.position.fret === 12
-              ? `12th-fret high octave · ${modeTag}`
-              : hint
-                ? 'Green dot shown below'
-                : level?.relaxedTiming
-                  ? 'Focus mode · No timer, speed tracked'
-                  : `${octRule} · Click SHOW NOTE if stuck`;
+        const modeTag = step.reinforced
+          ? 'Missed earlier — nail it now'
+          : step.kind === 'block'
+            ? 'Repeat'
+            : step.kind === 'final'
+              ? 'Final check'
+              : 'Recall';
+        const baseDetail = step.reinforced
+          ? `Reinforcement review · ${hasCustomPrompt ? step.prompt : octRule}`
+          : hasCustomPrompt
+            ? `${step.prompt} · ${modeTag}`
+            : step.position.fret === 0
+              ? `Open low octave · ${modeTag}`
+              : step.position.fret === 12
+                ? `12th-fret high octave · ${modeTag}`
+                : hint
+                  ? 'Green dot shown below'
+                  : level?.relaxedTiming
+                    ? 'Focus mode · No timer, speed tracked'
+                    : `${octRule} · Click SHOW NOTE if stuck`;
         return {
-          cap: isPrep ? 'GET READY · MIC MUTED' : 'PLAY THIS',
+          cap: isPrep
+            ? (step.reinforced ? 'GET READY · REINFORCE' : 'GET READY · MIC MUTED')
+            : (step.reinforced ? 'REINFORCE · REVIEW' : 'PLAY THIS'),
           primary: '',
           tone: 'neutral',
           cues,
@@ -1039,9 +1095,12 @@ export function Drill() {
           pulse: sessionPulse,
         };
       }
-      const drillDetail = `${isPrep ? 'Get ready (mic muted) · ' : ''}${timed ? `${settings.limitSec}s gate` : 'Untimed'} · ${settings.strictOctave ? 'Exact octave' : 'Any octave'}`;
+      const drillPrefix = step.reinforced ? 'Missed earlier — nail it now · ' : '';
+      const drillDetail = `${isPrep ? 'Get ready (mic muted) · ' : ''}${drillPrefix}${timed ? `${settings.limitSec}s gate` : 'Untimed'} · ${settings.strictOctave ? 'Exact octave' : 'Any octave'}`;
       return {
-        cap: isPrep ? 'GET READY · MIC MUTED' : 'PLAY THIS',
+        cap: isPrep
+          ? (step.reinforced ? 'GET READY · REINFORCE' : 'GET READY · MIC MUTED')
+          : (step.reinforced ? 'REINFORCE · REVIEW' : 'PLAY THIS'),
         primary: '',
         tone: 'neutral',
         cues,
