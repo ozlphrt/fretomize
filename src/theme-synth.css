@@ -8174,3 +8174,58 @@ button.top-lvl-screen {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Compact DARK | LIGHT switcher in SETUP header */
+.p-setup-card > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+}
+
+.theme-seg {
+  height: 1.55rem;
+  margin-right: .85rem;
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: .28rem;
+  overflow: hidden;
+  border: 1px solid #141414;
+}
+
+.module .theme-seg button {
+  height: 100% !important;
+  padding: 0 .62rem !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: linear-gradient(180deg, #3c3c3c, #252525) !important;
+  color: #cfcfcf !important;
+  font-size: .64rem !important;
+  font-weight: 800;
+  letter-spacing: .08em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.module .theme-seg button + button {
+  border-left: 1px solid #141414 !important;
+}
+
+.module .theme-seg button.active {
+  background: radial-gradient(circle at 50% 35%, #ffe6b0, #ffb347 55%, #e8851a) !important;
+  color: #2b1400 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5) !important;
+}
+
+.theme-icon {
+  width: 1.12rem;
+  height: 1.12rem;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+}

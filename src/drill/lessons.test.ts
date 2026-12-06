@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getLevels, LEVELS } from './levels';
+import { getLevels, isUnlocked, LEVELS } from './levels';
 import { cellStatus, cellStrength, newCell, reviewCell, cellPriority, type Cell } from './cells';
 import { getTuning, TUNINGS } from '../music/fretboard';
 import { isNatural, pitchClass } from '../music/notes';
@@ -158,6 +158,48 @@ describe('lesson plans', () => {
         .filter((s) => s.kind === 'intro')
         .map((s) => s.pc);
       expect(aPentIntro).toEqual([9, 0, 2, 4, 7, 9]);
+    }
+  });
+
+  it('builds whole-neck same-note practice drills covering every position on every tuning', () => {
+    for (const t of TUNINGS) {
+      const levels = getLevels(t.strings.length);
+      const tCtx: PlanCtx = { tuning: t, cells: {}, acc: 'sharp', now: Date.now() };
+      for (const id of ['every-pos-natural', 'every-pos-all'] as const) {
+        const lv = levels.find((l) => l.id === id);
+        expect(lv, `${id} missing for ${t.id}`).toBeDefined();
+        expect(lv!.group).toBe('practice');
+        expect(isUnlocked(lv!, {}, levels)).toBe(true);
+        const steps = lv!.plan!(tCtx);
+        expect(steps.length).toBeGreaterThan(t.strings.length);
+
+        const bySeg = new Map<string, typeof steps>();
+        for (const s of steps) {
+          expect(s.position.string).toBeGreaterThanOrEqual(0);
+          expect(s.position.string).toBeLessThan(t.strings.length);
+          expect(s.position.fret).toBeGreaterThanOrEqual(0);
+          expect(s.position.fret).toBeLessThanOrEqual(12);
+          expect(s.midi).toBe(t.strings[s.position.string] + s.position.fret);
+          expect(pitchClass(s.midi)).toBe(s.pc);
+          if (id === 'every-pos-natural') expect(isNatural(s.pc)).toBe(true);
+          const arr = bySeg.get(s.seg) ?? [];
+          arr.push(s);
+          bySeg.set(s.seg, arr);
+        }
+
+        for (const group of bySeg.values()) {
+          const targetPc = group[0].pc;
+          expect(group.every((s) => s.pc === targetPc)).toBe(true);
+          const expectedKeys: string[] = [];
+          for (let s = 0; s < t.strings.length; s++) {
+            for (let f = 0; f <= 12; f++) {
+              if (pitchClass(t.strings[s] + f) === targetPc) expectedKeys.push(`${s}:${f}`);
+            }
+          }
+          const actualKeys = group.map((s) => `${s.position.string}:${s.position.fret}`);
+          expect([...actualKeys].sort()).toEqual([...expectedKeys].sort());
+        }
+      }
     }
   });
 });

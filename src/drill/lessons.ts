@@ -177,6 +177,44 @@ export function focusPlan(ctx: PlanCtx): PlanStep[] {
   return mixSeg(ctx, pool, 'final', 12, 'final');
 }
 
+const NATURAL_PCS = [0, 2, 4, 5, 7, 9, 11] as const;
+const ALL_PCS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
+
+/** Play every occurrence of a note across every string (frets 0..12), alternating low-to-high and high-to-low. */
+export function everyPositionPlan(naturalsOnly: boolean) {
+  return (ctx: PlanCtx): PlanStep[] => {
+    const t = ctx.tuning;
+    const pool: number[] = [...(naturalsOnly ? NATURAL_PCS : ALL_PCS)];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const count = t.strings.length >= 6 ? 3 : t.strings.length === 5 ? 4 : 5;
+    const chosen = pool.slice(0, count);
+    const steps: PlanStep[] = [];
+
+    chosen.forEach((pc, nIdx) => {
+      const positions: Pos[] = [];
+      for (let s = 0; s < t.strings.length; s++) {
+        for (const f of fretsWhere(t, s, (p) => p === pc, 0, 12)) {
+          positions.push([s, f]);
+        }
+      }
+      if (nIdx % 2 === 1) {
+        positions.sort((a, b) => (b[0] !== a[0] ? b[0] - a[0] : b[1] - a[1]));
+      } else {
+        positions.sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]));
+      }
+      const name = nm(pc, ctx.acc);
+      positions.forEach(([s, f], i) => {
+        steps.push(mk(ctx, s, f, `n${nIdx}`, 'final', undefined, `${name} · ${i + 1}/${positions.length} across neck`));
+      });
+    });
+
+    return steps;
+  };
+}
+
 /** Find a comfortable 1-position box fingering across strings for a semitone offset list. */
 function findBoxSequence(t: Tuning, rootPc: number, semitones: readonly number[], preferFret = 3): Pos[] {
   const maxRootStr = Math.min(2, t.strings.length - 1);

@@ -79,6 +79,7 @@ export function Settings() {
     return () => {
       cancel.current = true;
       syncAbortRef.current?.abort();
+      stopSpeech();
       void engine.stop();
     };
   }, []);
@@ -185,6 +186,14 @@ export function Settings() {
       <section className="module p-setup-card">
         <header>
           <span>AUDIO &amp; INSTRUMENT</span>
+          <div className="top-seg theme-seg" role="group" aria-label="Theme">
+            <button type="button" className={s.theme === 'dark' ? 'active' : ''} onClick={() => s.set({ theme: 'dark' })}>
+              DARK
+            </button>
+            <button type="button" className={s.theme === 'light' ? 'active' : ''} onClick={() => s.set({ theme: 'light' })}>
+              LIGHT
+            </button>
+          </div>
         </header>
 
         <div className="setup-field">

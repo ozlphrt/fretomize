@@ -6,12 +6,24 @@ import { Settings } from './ui/Settings';
 import { Progress } from './ui/Progress';
 import './App.css';
 import './theme-synth.css';
+import './theme-light.css';
 
 type ModalId = 'tuner' | 'progress' | 'settings' | null;
 
 export default function App() {
   const [modal, setModal] = useState<ModalId>(null);
   const rackOpen = useSettings((s) => s.rackOpen);
+  const theme = useSettings((s) => s.theme);
+
+  const toggleTheme = () => {
+    useSettings.getState().set({ theme: theme === 'dark' ? 'light' : 'dark' });
+  };
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#e6e3dc' : '#0d0f14');
+  }, [theme]);
 
   const toggleRack = () => {
     if (modal !== null) {
@@ -130,6 +142,31 @@ export default function App() {
           </button>
           <button data-tab="setup" className={`hw-tab ${modal === 'settings' ? 'active' : ''}`} onClick={() => toggleModal('settings')}>
             SETUP
+          </button>
+          <button
+            data-tab="theme"
+            className="hw-tab icon-tab theme-toggle-btn"
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Switch to Light Studio Theme' : 'Switch to Dark Studio Theme'}
+            onClick={toggleTheme}
+          >
+            {theme === 'dark' ? (
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="theme-icon">
+                <circle cx="12" cy="12" r="4.2" fill="none" />
+                <line x1="12" y1="2.5" x2="12" y2="5" />
+                <line x1="12" y1="19" x2="12" y2="21.5" />
+                <line x1="2.5" y1="12" x2="5" y2="12" />
+                <line x1="19" y1="12" x2="21.5" y2="12" />
+                <line x1="5.3" y1="5.3" x2="7.1" y2="7.1" />
+                <line x1="16.9" y1="16.9" x2="18.7" y2="18.7" />
+                <line x1="18.7" y1="5.3" x2="16.9" y2="7.1" />
+                <line x1="7.1" y1="16.9" x2="5.3" y2="18.7" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="theme-icon">
+                <path d="M20.2 14.4A8.2 8.2 0 0 1 9.6 3.8a8.5 8.5 0 1 0 10.6 10.6Z" fill="none" />
+              </svg>
+            )}
           </button>
         </div>
       </header>

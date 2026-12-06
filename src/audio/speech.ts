@@ -93,25 +93,28 @@ export function speechSupported(): boolean {
   );
 }
 
-/** Score English voices so neural/natural voices win over legacy robotic SAPI voices. */
+const MALE_VOICE_RE = /\b(male|david|mark|george|richard|brian|guy|andrew|ryan|daniel|alex|ravi)\b/i;
+const FEMALE_LOCAL_RE = /\b(zira|hazel|susan|heera|kalpana)\b/i;
+
+/** Score English voices so Google UK English Female and female natural voices win ahead of male/SAPI fallbacks. */
 export function rankVoice(v: Pick<SpeechSynthesisVoice, 'name' | 'lang' | 'localService'>): number {
   if (!/^en\b/i.test(v.lang)) return -1;
-  let score = 50;
-  if (/^google\s+uk\s+english/i.test(v.name)) {
-    score += 260;
-    if (/female/i.test(v.name)) score += 5;
+  let score = 150;
+  if (/^google\s+uk\s+english\s+female/i.test(v.name)) {
+    score += 280;
+  } else if (/^google\s+uk\s+english/i.test(v.name)) {
+    score += /\bmale\b/i.test(v.name) ? 20 : 250;
   }
   if (/\b(natural|neural|online|wavenet)\b/i.test(v.name)) score += 120;
   if (/^google\s+us\s+english/i.test(v.name)) score += 95;
   if (/\b(enhanced|premium|siri)\b/i.test(v.name)) score += 85;
-  if (/\b(aria|ava|jenny|andrew|emma|brian|guy|sonia|ryan|samantha|daniel|karen|moira|tessa|serena|alex|allison)\b/i.test(v.name)) {
-    score += 55;
+  if (/\b(aria|ava|jenny|emma|sonia|libby|maisie|samantha|karen|moira|tessa|serena|allison)\b/i.test(v.name)) {
+    score += 60;
   }
+  if (FEMALE_LOCAL_RE.test(v.name)) score += 15;
+  if (MALE_VOICE_RE.test(v.name)) score -= 45;
   if (!v.localService) score += 15;
   if (/^en-(US|GB)\b/i.test(v.lang)) score += 10;
-  if (/\b(david|zira|mark|hazel|george|susan|richard|heera|ravi)\b/i.test(v.name) && !/\b(natural|neural|online)\b/i.test(v.name)) {
-    score -= 35;
-  }
   if (/\b(espeak|compact|albert|fred|bells|boing|bubbles|whisper)\b/i.test(v.name)) score -= 120;
   return score;
 }
@@ -230,9 +233,66 @@ export function pickCoachFeedback(ctx: CoachFeedbackContext): string | null {
 }
 
 let activeUtterance: SpeechSynthesisUtterance | null = null;
+let activeFinish: (() => void) | null = null;
+let speakSeq = 0;
+let cachedAutoVoiceURI = '';
+
+if (speechSupported()) {
+  try {
+    const initialVoices = window.speechSynthesis.getVoices?.() ?? [];
+    if (initialVoices.length) {
+      const best = pickBestVoice(initialVoices);
+      if (best) cachedAutoVoiceURI = best.voiceURI;
+    }
+    window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+      try {
+        const best = pickBestVoice(window.speechSynthesis.getVoices?.() ?? []);
+        if (best) cachedAutoVoiceURI = best.voiceURI;
+      } catch {
+        // ignore voice enumeration errors
+      }
+    });
+  } catch {
+    // ignore speech engine warmup errors
+  }
+}
+
+function waitForVoices(timeoutMs = 250): Promise<SpeechSynthesisVoice[]> {
+  if (!speechSupported()) return Promise.resolve([]);
+  const synth = window.speechSynthesis;
+  let current: SpeechSynthesisVoice[] = [];
+  try {
+    current = synth.getVoices?.() ?? [];
+  } catch {
+    return Promise.resolve([]);
+  }
+  if (current.length > 0) return Promise.resolve(current);
+
+  return new Promise<SpeechSynthesisVoice[]>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      synth.removeEventListener?.('voiceschanged', onVoices);
+      try {
+        resolve(synth.getVoices?.() ?? []);
+      } catch {
+        resolve([]);
+      }
+    };
+    const onVoices = () => finish();
+    const timer = window.setTimeout(finish, timeoutMs);
+    synth.addEventListener?.('voiceschanged', onVoices);
+  });
+}
 
 export function stopSpeech(): void {
+  speakSeq += 1;
+  const finish = activeFinish;
+  activeFinish = null;
   activeUtterance = null;
+  finish?.();
   if (!speechSupported()) return;
   try {
     window.speechSynthesis.cancel();
@@ -241,45 +301,96 @@ export function stopSpeech(): void {
   }
 }
 
+/** Estimate a generous timeout ceiling (ms) proportional to phrase length and speech rate. */
+export function estimateSpeechMaxMs(text: string, rate = 0.96): number {
+  const len = text.trim().length;
+  if (!len) return 0;
+  const safeRate = Math.max(0.5, rate);
+  return Math.min(14000, Math.max(2600, Math.round((len * 105 + 2200) / safeRate)));
+}
+
 /** Speak text via Web Speech Synthesis and resolve once finished or timed out. */
 export function speakCue(text: string, opts?: { rate?: number; maxMs?: number; voiceURI?: string }): Promise<void> {
   if (!speechSupported() || !text.trim()) return Promise.resolve();
+  let wasBusy = false;
+  try {
+    wasBusy = Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
+  } catch {
+    wasBusy = false;
+  }
   stopSpeech();
+  const seq = speakSeq;
 
   return new Promise<void>((resolve) => {
     let settled = false;
-    const maxMs = opts?.maxMs ?? 1850;
+    const rate = opts?.rate ?? 0.96;
+    const maxMs = opts?.maxMs ?? estimateSpeechMaxMs(text, rate);
+    const utt = new SpeechSynthesisUtterance(text);
+
     const finish = () => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
       if (activeUtterance === utt) activeUtterance = null;
+      if (activeFinish === finish) activeFinish = null;
       resolve();
     };
-    const timer = window.setTimeout(finish, maxMs);
+    activeFinish = finish;
+    const timer = window.setTimeout(finish, maxMs + (wasBusy ? 40 : 0));
 
-    const utt = new SpeechSynthesisUtterance(text);
-    activeUtterance = utt;
-    utt.lang = 'en-GB';
-    utt.rate = opts?.rate ?? 0.96;
-    utt.pitch = 1;
-    utt.volume = 1;
-    try {
-      const voices = window.speechSynthesis.getVoices?.() ?? [];
-      const chosen = pickBestVoice(voices, opts?.voiceURI);
-      if (chosen) {
-        utt.voice = chosen;
-        utt.lang = chosen.lang || 'en-GB';
+    const startNow = (voices: readonly SpeechSynthesisVoice[]) => {
+      if (settled || seq !== speakSeq) {
+        finish();
+        return;
       }
-    } catch {
-      // use default voice if getVoices fails
-    }
-    utt.onend = finish;
-    utt.onerror = finish;
-    try {
-      window.speechSynthesis.speak(utt);
-    } catch {
-      finish();
+      activeUtterance = utt;
+      utt.lang = 'en-GB';
+      utt.rate = rate;
+      utt.pitch = 1;
+      utt.volume = 1;
+      try {
+        const preferred = opts?.voiceURI || cachedAutoVoiceURI || undefined;
+        let chosen = pickBestVoice(voices, opts?.voiceURI);
+        if (!chosen && preferred) chosen = pickBestVoice(voices, preferred);
+        if (!opts?.voiceURI && chosen) cachedAutoVoiceURI = chosen.voiceURI;
+        if (chosen) {
+          utt.voice = chosen;
+          utt.lang = chosen.lang || 'en-GB';
+        }
+      } catch {
+        // use default voice if getVoices fails
+      }
+      utt.onend = finish;
+      utt.onerror = finish;
+      try {
+        window.speechSynthesis.speak(utt);
+      } catch {
+        finish();
+      }
+    };
+
+    const launch = () => {
+      if (settled || seq !== speakSeq) {
+        finish();
+        return;
+      }
+      let voicesNow: SpeechSynthesisVoice[] = [];
+      try {
+        voicesNow = window.speechSynthesis.getVoices?.() ?? [];
+      } catch {
+        voicesNow = [];
+      }
+      if (voicesNow.length > 0) {
+        startNow(voicesNow);
+      } else {
+        void waitForVoices(250).then((loadedVoices) => startNow(loadedVoices));
+      }
+    };
+
+    if (wasBusy) {
+      window.setTimeout(launch, 35);
+    } else {
+      launch();
     }
   });
 }

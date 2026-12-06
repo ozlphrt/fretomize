@@ -123,6 +123,7 @@ export function Fretboard({
         return (
           <text
             key={`fn-${f}`}
+            className={landmark ? 'fb-fret-num landmark' : 'fb-fret-num'}
             x={left + (f - 0.5) * fw}
             y={H - 3}
             textAnchor="middle"
@@ -171,6 +172,7 @@ export function Fretboard({
                 />
               )}
               <text
+                className={isActive ? 'fb-str-lbl active' : 'fb-str-lbl'}
                 x={wide ? 14 : 10}
                 y={y(s)}
                 dominantBaseline="central"

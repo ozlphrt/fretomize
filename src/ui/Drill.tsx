@@ -92,7 +92,8 @@ export function Drill() {
   const [metRunning, setMetRunning] = useState(false);
   const [liveVerdict, setLiveVerdict] = useState<'pass' | 'fail' | null>(null);
   const [adaptiveBanner, setAdaptiveBanner] = useState<{ text: string; tone: 'good' | 'neutral' } | null>(null);
-  const [coachHoldMs, setCoachHoldMs] = useState(0);
+  const [coachSpeaking, setCoachSpeaking] = useState(false);
+  const coachFinishedRef = useRef(false);
   const [noiseNote, setNoiseNote] = useState<string | null>(null);
   const noiseTimerRef = useRef<number | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
@@ -114,7 +115,8 @@ export function Drill() {
 
   function beginStep(s: FlatStep) {
     clearPrepTimer();
-    setCoachHoldMs(0);
+    coachFinishedRef.current = false;
+    setCoachSpeaking(false);
     setNoiseNote(null);
     if (noiseTimerRef.current !== null) {
       window.clearTimeout(noiseTimerRef.current);
@@ -179,7 +181,7 @@ export function Drill() {
       const minPrep = new Promise<void>((resolve) => {
         window.setTimeout(resolve, 650);
       });
-      void Promise.all([minPrep, speakCue(cueText, { rate: 0.96, maxMs: 1850, voiceURI: cfg.voiceURI })]).then(() => {
+      void Promise.all([minPrep, speakCue(cueText, { rate: 0.96, voiceURI: cfg.voiceURI })]).then(() => {
         if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
         prepTimerRef.current = window.setTimeout(() => {
           prepTimerRef.current = null;
@@ -305,16 +307,21 @@ export function Drill() {
       if (stageChange === 'groove') {
         setAdaptiveBanner({ text: adv.banner!, tone: 'good' });
         if (coachLine) {
-          setCoachHoldMs(3600);
+          coachFinishedRef.current = false;
+          setCoachSpeaking(true);
           const token = prepTokenRef.current;
-          void speakCue(coachLine, { rate: 0.96, maxMs: 2900, voiceURI: cfg.voiceURI }).then(() => {
-            if (prepTokenRef.current !== token || st.current.phase === 'idle' || st.current.phase === 'done' || st.current.rhythmStage !== 'groove') {
-              return;
+          void speakCue(coachLine, { rate: 0.96, voiceURI: cfg.voiceURI }).then(() => {
+            if (prepTokenRef.current !== token || st.current.phase !== 'result') return;
+            if (st.current.rhythmStage === 'groove') {
+              metronome.start(cfg.bpm, cfg.metVolume, 4, cfg.metSound);
+              setMetRunning(true);
             }
-            metronome.start(cfg.bpm, cfg.metVolume, 4, cfg.metSound);
-            setMetRunning(true);
+            coachFinishedRef.current = true;
+            setCoachSpeaking(false);
           });
         } else {
+          coachFinishedRef.current = false;
+          setCoachSpeaking(false);
           metronome.start(cfg.bpm, cfg.metVolume, 4, cfg.metSound);
           setMetRunning(true);
         }
@@ -324,18 +331,34 @@ export function Drill() {
         setBeat(null);
         setAdaptiveBanner({ text: adv.banner!, tone: 'neutral' });
         if (coachLine) {
-          setCoachHoldMs(3200);
-          void speakCue(coachLine, { rate: 0.96, maxMs: 2600, voiceURI: cfg.voiceURI });
+          coachFinishedRef.current = false;
+          setCoachSpeaking(true);
+          const token = prepTokenRef.current;
+          void speakCue(coachLine, { rate: 0.96, voiceURI: cfg.voiceURI }).then(() => {
+            if (prepTokenRef.current !== token || st.current.phase !== 'result') return;
+            coachFinishedRef.current = true;
+            setCoachSpeaking(false);
+          });
+        } else {
+          coachFinishedRef.current = false;
+          setCoachSpeaking(false);
         }
       }
       if (cfg.sfxOn) playStageChange(stageChange, cfg.soundKit);
     } else {
       setAdaptiveBanner(null);
       if (coachLine) {
-        setCoachHoldMs(2800);
-        void speakCue(coachLine, { rate: 0.96, maxMs: 2300, voiceURI: cfg.voiceURI });
+        coachFinishedRef.current = false;
+        setCoachSpeaking(true);
+        const token = prepTokenRef.current;
+        void speakCue(coachLine, { rate: 0.96, voiceURI: cfg.voiceURI }).then(() => {
+          if (prepTokenRef.current !== token || st.current.phase !== 'result') return;
+          coachFinishedRef.current = true;
+          setCoachSpeaking(false);
+        });
       } else {
-        setCoachHoldMs(0);
+        coachFinishedRef.current = false;
+        setCoachSpeaking(false);
       }
     }
     r.log.push({ seg: s?.seg ?? '', kind: s?.kind, pass: clean });
@@ -436,13 +459,14 @@ export function Drill() {
     setBeat((prev) => ({ n, accent, seq: (prev?.seq ?? 0) + 1 }));
   }), []);
 
-  const resultMs = Math.max(result?.pass ? 1800 : 2800, coachHoldMs);
+  const baseResultMs = result?.pass ? 1800 : 2800;
+  const resultMs = coachFinishedRef.current ? 550 : baseResultMs;
   useEffect(() => {
-    if (phase !== 'result' || !settings.autoAdvance) return;
+    if (phase !== 'result' || !settings.autoAdvance || coachSpeaking) return;
     const t = window.setTimeout(next, resultMs);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, idx, settings.autoAdvance, resultMs]);
+  }, [phase, idx, settings.autoAdvance, coachSpeaking, resultMs]);
 
   const prevUserRef = useRef(settings.activeUserId);
   const prevTuningRef = useRef(settings.tuningId);
@@ -632,6 +656,8 @@ export function Drill() {
 
   function next() {
     clearPrepTimer();
+    coachFinishedRef.current = false;
+    setCoachSpeaking(false);
     const r = st.current;
     let list = steps;
     const cur = steps[idx];
@@ -665,7 +691,7 @@ export function Drill() {
         if (doneLine) {
           window.setTimeout(() => {
             if (st.current.phase === 'done') {
-              void speakCue(doneLine, { rate: 0.96, maxMs: 2800, voiceURI: useSettings.getState().voiceURI });
+              void speakCue(doneLine, { rate: 0.96, voiceURI: useSettings.getState().voiceURI });
             }
           }, 360);
         }
@@ -681,13 +707,14 @@ export function Drill() {
 
   function stopToIdle() {
     clearPrepTimer();
+    coachFinishedRef.current = false;
+    setCoachSpeaking(false);
     if (phase === 'result') persist(steps, idx + 1);
     else if (phase === 'prep' || phase === 'listen' || phase === 'collect') persist(steps, idx);
     st.current.phase = 'idle';
     st.current.liveVerdict = null;
     st.current.streak = 0;
     st.current.missStreak = 0;
-    setCoachHoldMs(0);
     setNoiseNote(null);
     if (noiseTimerRef.current !== null) {
       window.clearTimeout(noiseTimerRef.current);
@@ -1310,8 +1337,8 @@ export function Drill() {
                   {hint ? 'SHOWN' : 'SHOW NOTE'}
                 </button>
                 <button
-                  className={`head-key amber ${isRes && settings.autoAdvance ? 'auto' : ''}`}
-                  style={isRes ? ({ '--ms': `${resultMs}ms` } as CSSProperties) : undefined}
+                  className={`head-key amber ${isRes && settings.autoAdvance && !coachSpeaking ? 'auto' : ''}`}
+                  style={isRes && !coachSpeaking ? ({ '--ms': `${resultMs}ms` } as CSSProperties) : undefined}
                   disabled={!isRes}
                   onClick={next}
                 >

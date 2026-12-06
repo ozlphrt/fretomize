@@ -6,6 +6,8 @@ import type { SoundKit } from '../audio/sfx';
 import type { MetSound } from '../audio/metronome';
 import type { RoomGate } from '../audio/roomFilter';
 
+export type ThemeMode = 'dark' | 'light';
+
 const tpKey = (userId: string, tuningId: string) => `${userId}::${tuningId}`;
 
 export interface LevelProgress {
@@ -66,6 +68,8 @@ interface SettingsState {
   metSound: MetSound;
   /** Room/speech filtering strictness ('quiet' | 'normal' | 'noisy'). */
   roomGate: RoomGate;
+  /** Console visual theme ('dark' | 'light'). */
+  theme: ThemeMode;
   /** Measured RMS noise floor; onset threshold is derived from it. */
   noiseFloor: number;
   /** Local multi-user profiles (username only, no auth needed) */
@@ -118,6 +122,7 @@ export const useSettings = create<SettingsState>()(
       soundKit: 'studio' as SoundKit,
       metSound: 'woodblock' as MetSound,
       roomGate: 'normal' as RoomGate,
+      theme: 'dark' as ThemeMode,
       noiseFloor: 0.005,
       users: [DEFAULT_USER],
       activeUserId: 'default',
@@ -266,6 +271,7 @@ export const useSettings = create<SettingsState>()(
         return {
           ...current,
           ...p,
+          theme: p.theme === 'light' ? 'light' : 'dark',
           speakNotes: p.soundKit === undefined ? true : (p.speakNotes ?? current.speakNotes),
           users,
           activeUserId,

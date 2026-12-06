@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  estimateSpeechMaxMs,
   formatSpokenCue,
   formatVoiceLabel,
   pickBestVoice,
@@ -100,32 +101,37 @@ function fakeVoice(name: string, lang = 'en-US', localService = true): SpeechSyn
 }
 
 describe('voice ranking & formatting', () => {
-  it('prefers Google UK English first, then other neural/natural voices ahead of legacy SAPI voices', () => {
+  it('prefers Google UK English Female and female natural/local voices ahead of male and eSpeak voices', () => {
     const ukFemale = fakeVoice('Google UK English Female', 'en-GB', false);
     const ukMale = fakeVoice('Google UK English Male', 'en-GB', false);
     const aria = fakeVoice('Microsoft Aria Online (Natural) - English (United States)', 'en-US', false);
     const googleUs = fakeVoice('Google US English', 'en-US', false);
     const samantha = fakeVoice('Samantha', 'en-US', true);
+    const zira = fakeVoice('Microsoft Zira Desktop - English (United States)', 'en-US', true);
     const david = fakeVoice('Microsoft David Desktop - English (United States)', 'en-US', true);
     const espeak = fakeVoice('eSpeak English', 'en-US', true);
 
-    expect(rankVoice(ukFemale)).toBeGreaterThan(rankVoice(ukMale));
-    expect(rankVoice(ukMale)).toBeGreaterThan(rankVoice(aria));
+    expect(rankVoice(ukFemale)).toBeGreaterThan(rankVoice(aria));
     expect(rankVoice(aria)).toBeGreaterThan(rankVoice(googleUs));
     expect(rankVoice(googleUs)).toBeGreaterThan(rankVoice(samantha));
-    expect(rankVoice(samantha)).toBeGreaterThan(rankVoice(david));
+    expect(rankVoice(samantha)).toBeGreaterThan(rankVoice(zira));
+    expect(rankVoice(zira)).toBeGreaterThan(rankVoice(ukMale));
+    expect(rankVoice(ukMale)).toBeGreaterThan(rankVoice(david));
     expect(rankVoice(david)).toBeGreaterThan(rankVoice(espeak));
     expect(rankVoice(fakeVoice('French', 'fr-FR', true))).toBe(-1);
 
-    expect(pickBestVoice([espeak, david, googleUs, ukMale, aria, ukFemale, samantha])?.name).toBe(ukFemale.name);
-    expect(pickBestVoice([espeak, david, googleUs, aria, samantha])?.name).toBe(aria.name);
+    expect(pickBestVoice([espeak, david, zira, googleUs, ukMale, aria, ukFemale, samantha])?.name).toBe(ukFemale.name);
+    expect(pickBestVoice([espeak, david, zira, googleUs, ukMale, aria, samantha])?.name).toBe(aria.name);
+    expect(pickBestVoice([espeak, david, zira])?.name).toBe(zira.name);
   });
 
   it('honors an explicit preferredURI and cleans noisy voice labels', () => {
     const david = fakeVoice('Microsoft David Desktop - English (United States)', 'en-US', true);
+    const ukMale = fakeVoice('Google UK English Male', 'en-GB', false);
     const aria = fakeVoice('Microsoft Aria Online (Natural) - English (United States)', 'en-US', false);
 
-    expect(pickBestVoice([david, aria], david.voiceURI)?.voiceURI).toBe(david.voiceURI);
+    expect(pickBestVoice([david, ukMale, aria], david.voiceURI)?.voiceURI).toBe(david.voiceURI);
+    expect(pickBestVoice([david, ukMale, aria], ukMale.voiceURI)?.voiceURI).toBe(ukMale.voiceURI);
     expect(formatVoiceLabel(aria.name)).toBe('Microsoft Aria Online (Natural)');
     expect(formatVoiceLabel(david.name)).toBe('Microsoft David');
   });
@@ -147,5 +153,19 @@ describe('pickCoachFeedback', () => {
 
     expect(pickCoachFeedback({ streak: 0, missStreak: 0, levelDone: { passed: true } })).toMatch(/Level complete/i);
     expect(pickCoachFeedback({ streak: 0, missStreak: 0, levelDone: { passed: false } })).toMatch(/one more run/i);
+  });
+});
+
+describe('estimateSpeechMaxMs', () => {
+  it('allocates proportional safety timeouts for short cues, long coaching lines, and clamps upper bound', () => {
+    const shortMs = estimateSpeechMaxMs('E, open');
+    expect(shortMs).toBeGreaterThanOrEqual(2600);
+    expect(shortMs).toBeLessThanOrEqual(5000);
+
+    const groovePhrase = pickCoachFeedback({ stageChange: 'groove', streak: 4, missStreak: 0 })!;
+    expect(estimateSpeechMaxMs(groovePhrase)).toBeGreaterThanOrEqual(9000);
+
+    expect(estimateSpeechMaxMs('a '.repeat(400))).toBeLessThanOrEqual(14000);
+    expect(estimateSpeechMaxMs('   ')).toBe(0);
   });
 });

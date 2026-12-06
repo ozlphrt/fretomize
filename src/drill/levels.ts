@@ -1,6 +1,6 @@
 import { buildPcs, CHORDS, SCALES } from '../music/theory';
 import { FLAT_NAMES, SHARP_NAMES, type Accidental } from '../music/notes';
-import { focusPlan, makeLearnLevels, type PlanCtx, type PlanStep } from './lessons';
+import { everyPositionPlan, focusPlan, makeLearnLevels, type PlanCtx, type PlanStep } from './lessons';
 
 export interface Step {
   pc: number;
@@ -95,6 +95,8 @@ const DRILLS: Level[] = [
 const SHARED_DRILLS: Level[] = [
   { id: 'focus', kind: 'lesson', group: 'practice', title: 'Focus: my weakest notes', desc: 'Smart review of the notes you need most', items: 0, plan: focusPlan, passRate: 0.85 },
   ...DRILLS.map((l): Level => ({ ...l, kind: 'drill', group: PRACTICE_IDS.has(l.id) ? 'practice' : 'theory' })),
+  { id: 'every-pos-natural', kind: 'lesson', group: 'practice', title: 'Same note: whole neck (naturals)', desc: 'Play every position of one note across all strings (0–12)', items: 0, plan: everyPositionPlan(true), passRate: 0.85 },
+  { id: 'every-pos-all', kind: 'lesson', group: 'practice', title: 'Same note: whole neck (all 12)', desc: 'Find every position of any note (incl. ♯/♭) across all strings', items: 0, plan: everyPositionPlan(false), passRate: 0.85 },
 ];
 
 const LEVEL_CACHE = new Map<number, Level[]>();
