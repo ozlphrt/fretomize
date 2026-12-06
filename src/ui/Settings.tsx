@@ -3,6 +3,7 @@ import { AudioEngine, engine } from '../audio/engine';
 import { runBeatSyncCalibration } from '../audio/beatSync';
 import { MET_SOUNDS, metronome, type MetSound } from '../audio/metronome';
 import { OnsetDetector } from '../audio/onset';
+import { ROOM_GATES, type RoomGate } from '../audio/roomFilter';
 import { playHit, playReferenceNote, SOUND_KITS, type SoundKit } from '../audio/sfx';
 import {
   listEnglishVoices,
@@ -355,6 +356,25 @@ export function Settings() {
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="setup-room-row">
+            <span className="kunit-label setup-room-lbl">ROOM GATE</span>
+            <select
+              className="setup-mini-select setup-room-select"
+              aria-label="Room noise gate"
+              value={s.roomGate}
+              onChange={(e) => s.set({ roomGate: e.target.value as RoomGate })}
+            >
+              {ROOM_GATES.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+            <span className="setup-room-desc">
+              {ROOM_GATES.find((g) => g.id === s.roomGate)?.desc}
+            </span>
           </div>
         </div>
       </section>

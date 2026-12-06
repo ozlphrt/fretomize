@@ -7633,7 +7633,8 @@ button.top-lvl-screen {
 
 .module.console-drawer .metro-subhead .metro-sync-btn,
 .module.console-drawer .metro-subhead .voice-toggle-btn,
-.module.console-drawer .metro-subhead .metro-sound-btn {
+.module.console-drawer .metro-subhead .metro-sound-btn,
+.module.console-drawer .metro-subhead .room-gate-btn {
   margin-left: 0;
   padding: .16rem .46rem !important;
   font-size: .6rem !important;
@@ -7642,7 +7643,8 @@ button.top-lvl-screen {
 }
 
 .module.console-drawer .metro-subhead .metro-sync-btn.syncing,
-.module.console-drawer .metro-subhead .voice-toggle-btn.on {
+.module.console-drawer .metro-subhead .voice-toggle-btn.on,
+.module.console-drawer .metro-subhead .room-gate-btn.on {
   background: linear-gradient(180deg, rgba(255, 166, 58, .32), rgba(180, 95, 18, .28)) !important;
   border-color: rgba(255, 176, 72, .75) !important;
   color: #ffe2ac !important;
@@ -7650,7 +7652,8 @@ button.top-lvl-screen {
 
 .module.console-drawer .metro-subhead .metro-sync-btn:disabled,
 .module.console-drawer .metro-subhead .voice-toggle-btn:disabled,
-.module.console-drawer .metro-subhead .metro-sound-btn:disabled {
+.module.console-drawer .metro-subhead .metro-sound-btn:disabled,
+.module.console-drawer .metro-subhead .room-gate-btn:disabled {
   opacity: .42;
   cursor: not-allowed;
 }
@@ -8140,4 +8143,34 @@ button.top-lvl-screen {
 
 .topbar .transport button.hw-tab.icon-tab.active .sliders-icon circle {
   fill: #ffbe4d;
+}
+
+/* Room noise & speech gate row in SETUP */
+.setup-room-row {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+}
+
+.setup-room-lbl {
+  flex: 0 0 auto;
+  font-size: .68rem !important;
+  letter-spacing: .08em !important;
+  white-space: nowrap;
+}
+
+.setup-room-select {
+  flex: 0 0 auto !important;
+  min-width: 11.2rem;
+}
+
+.setup-room-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: .7rem;
+  color: var(--silk-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

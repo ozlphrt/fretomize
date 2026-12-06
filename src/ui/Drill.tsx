@@ -3,6 +3,7 @@ import { engine } from '../audio/engine';
 import { MET_SOUNDS, metronome } from '../audio/metronome';
 import { runBeatSyncCalibration } from '../audio/beatSync';
 import { OnsetDetector } from '../audio/onset';
+import { classifyRoomNoise, onsetRatioForGate, ROOM_GATES } from '../audio/roomFilter';
 import { playHit, playLevelComplete, playMiss, playReferenceNote, playStageChange } from '../audio/sfx';
 import { formatSpokenCue, pickCoachFeedback, speakCue, speechSupported, stopSpeech, subscribeVoices } from '../audio/speech';
 import { initialRhythmStage, nextAdaptiveStage, type RhythmStage } from '../drill/adaptive';
@@ -92,6 +93,8 @@ export function Drill() {
   const [liveVerdict, setLiveVerdict] = useState<'pass' | 'fail' | null>(null);
   const [adaptiveBanner, setAdaptiveBanner] = useState<{ text: string; tone: 'good' | 'neutral' } | null>(null);
   const [coachHoldMs, setCoachHoldMs] = useState(0);
+  const [noiseNote, setNoiseNote] = useState<string | null>(null);
+  const noiseTimerRef = useRef<number | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
 
@@ -112,8 +115,14 @@ export function Drill() {
   function beginStep(s: FlatStep) {
     clearPrepTimer();
     setCoachHoldMs(0);
+    setNoiseNote(null);
+    if (noiseTimerRef.current !== null) {
+      window.clearTimeout(noiseTimerRef.current);
+      noiseTimerRef.current = null;
+    }
     const r = st.current;
     const cfg = useSettings.getState();
+    const instMode = getTuning(cfg.tuningId).category;
     r.pc = s.pc;
     r.midi = s.midi;
     r.hinted = false;
@@ -123,7 +132,7 @@ export function Drill() {
     r.extra = 0;
     r.beatOff = null;
     r.liveVerdict = null;
-    r.onset = new OnsetDetector(onsetMinLevel(cfg.noiseFloor, getTuning(cfg.tuningId).category));
+    r.onset = new OnsetDetector(onsetMinLevel(cfg.noiseFloor, instMode, cfg.roomGate), onsetRatioForGate(cfg.roomGate));
     r.phase = 'prep';
     if (s.kind === 'intro' || !cfg.timed || r.relaxedTiming) r.limitMs = null;
     else if (r.lesson && s.position) {
@@ -139,7 +148,11 @@ export function Drill() {
     const openListenGate = () => {
       if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
       const liveCfg = useSettings.getState();
-      st.current.onset = new OnsetDetector(onsetMinLevel(liveCfg.noiseFloor, getTuning(liveCfg.tuningId).category));
+      const liveMode = getTuning(liveCfg.tuningId).category;
+      st.current.onset = new OnsetDetector(
+        onsetMinLevel(liveCfg.noiseFloor, liveMode, liveCfg.roomGate),
+        onsetRatioForGate(liveCfg.roomGate),
+      );
       st.current.promptT = performance.now();
       st.current.phase = 'listen';
       setRemaining(1);
@@ -185,6 +198,36 @@ export function Drill() {
     const r = st.current;
     const cfg = useSettings.getState();
     const s = stepsRef.current[idxRef.current];
+    const activeTuning = getTuning(cfg.tuningId);
+    const midiRange = midiRangeOf(activeTuning);
+    if (onsetT !== null) {
+      const noiseCheck = classifyRoomNoise({
+        frames: r.frames,
+        onsetT,
+        a4: cfg.a4,
+        midiRange,
+        mode: activeTuning.category,
+        roomGate: cfg.roomGate,
+        targetMidi: r.midi,
+      });
+      const timeLeft = !r.limitMs || performance.now() - r.promptT < r.limitMs - 400;
+      if (noiseCheck.reject && timeLeft) {
+        r.frames = [];
+        r.peak = 0;
+        r.valley = 0;
+        r.extra = 0;
+        r.liveVerdict = null;
+        r.phase = 'listen';
+        setLiveVerdict(null);
+        setPhase('listen');
+        if (noiseCheck.reason === 'speech' || noiseCheck.reason === 'low-clarity') {
+          setNoiseNote('Ignored background voice / room noise — still listening');
+          if (noiseTimerRef.current !== null) window.clearTimeout(noiseTimerRef.current);
+          noiseTimerRef.current = window.setTimeout(() => setNoiseNote(null), 1500);
+        }
+        return;
+      }
+    }
     const res = scoreAttempt({
       frames: r.frames,
       onsetT: onsetT ?? r.promptT + (r.limitMs ?? 0),
@@ -195,7 +238,7 @@ export function Drill() {
       strictOctave: cfg.strictOctave,
       strictness: cfg.strictness,
       a4: cfg.a4,
-      midiRange: midiRangeOf(getTuning(cfg.tuningId)),
+      midiRange,
       extraOnsets: r.extra,
     });
     // If an unpitched mic bump triggered collect while listening time remains, ignore it and keep listening
@@ -204,6 +247,7 @@ export function Drill() {
       if (timeLeft) {
         r.frames = [];
         r.peak = 0;
+        r.valley = 0;
         r.extra = 0;
         r.liveVerdict = null;
         r.phase = 'listen';
@@ -379,7 +423,13 @@ export function Drill() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => () => { syncAbortRef.current?.abort(); clearPrepTimer(); void engine.stop(); metronome.stop(); }, []);
+  useEffect(() => () => {
+    syncAbortRef.current?.abort();
+    if (noiseTimerRef.current !== null) window.clearTimeout(noiseTimerRef.current);
+    clearPrepTimer();
+    void engine.stop();
+    metronome.stop();
+  }, []);
   useEffect(() => subscribeVoices(() => {}), []);
   useEffect(() => metronome.subscribe((n, accent) => {
     setMetRunning(metronome.running);
@@ -638,6 +688,11 @@ export function Drill() {
     st.current.streak = 0;
     st.current.missStreak = 0;
     setCoachHoldMs(0);
+    setNoiseNote(null);
+    if (noiseTimerRef.current !== null) {
+      window.clearTimeout(noiseTimerRef.current);
+      noiseTimerRef.current = null;
+    }
     setLiveVerdict(null);
     setAdaptiveBanner(null);
     void engine.stop();
@@ -924,11 +979,13 @@ export function Drill() {
           primary: '',
           tone: 'good',
           cues,
-          detail: hasCustomPrompt
-            ? `${step.prompt} · Follow green dot below`
-            : isPrep
-              ? 'Get ready — follow green dot below'
-              : 'New note · Follow green dot below',
+          detail: !isPrep && noiseNote
+            ? noiseNote
+            : hasCustomPrompt
+              ? `${step.prompt} · Follow green dot below`
+              : isPrep
+                ? 'Get ready — follow green dot below'
+                : 'New note · Follow green dot below',
           pulse: sessionPulse,
         };
       }
@@ -951,7 +1008,7 @@ export function Drill() {
           primary: '',
           tone: 'neutral',
           cues,
-          detail: isPrep ? `Get ready (mic muted) · ${baseDetail}` : baseDetail,
+          detail: isPrep ? `Get ready (mic muted) · ${baseDetail}` : (noiseNote ?? baseDetail),
           pulse: sessionPulse,
         };
       }
@@ -961,7 +1018,7 @@ export function Drill() {
         primary: '',
         tone: 'neutral',
         cues,
-        detail: drillDetail,
+        detail: !isPrep && noiseNote ? noiseNote : drillDetail,
         pulse: sessionPulse,
       };
     }
@@ -1060,6 +1117,18 @@ export function Drill() {
                 }}
               >
                 {settings.sfxOn ? 'SFX ON' : 'SFX OFF'}
+              </button>
+              <button
+                type="button"
+                className={`head-toggle room-gate-btn ${settings.roomGate === 'noisy' ? 'on' : ''}`}
+                title={`${ROOM_GATES.find((g) => g.id === settings.roomGate)?.desc ?? ''} (click to cycle)`}
+                onClick={() => {
+                  const order: ('normal' | 'noisy' | 'quiet')[] = ['normal', 'noisy', 'quiet'];
+                  const nextGate = order[(order.indexOf(settings.roomGate) + 1) % order.length];
+                  settings.set({ roomGate: nextGate });
+                }}
+              >
+                GATE {ROOM_GATES.find((g) => g.id === settings.roomGate)?.short ?? 'NORM'}
               </button>
             </div>
           </header>

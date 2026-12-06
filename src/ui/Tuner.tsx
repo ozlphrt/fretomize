@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { engine } from '../audio/engine';
 import { nearestNote, noteName, midiToFreq, centsOff } from '../music/notes';
 import { getTuning, positionsForMidi, TUNINGS } from '../music/fretboard';
-import { useSettings } from '../store/settings';
+import { onsetMinLevel, useSettings } from '../store/settings';
 import { SevenSeg } from './SevenSeg';
 import { KnobNumber, KnobSelect, Toggle } from './Knob';
 import { Fretboard } from './Fretboard';
@@ -329,6 +329,10 @@ export function Tuner() {
     }
     return engine.subscribe((f) => {
       if (f.freq) {
+        const { roomGate, noiseFloor } = useSettings.getState();
+        if (roomGate === 'noisy' && (f.clarity < 0.72 || f.rms < onsetMinLevel(noiseFloor, tuning.category, 'noisy') * 0.55)) {
+          return;
+        }
         if (smoothFreq.current !== null && f.clarity < 0.62) return;
         const stale = f.t - lastSeen.current > 200;
         const jumped = smoothFreq.current !== null

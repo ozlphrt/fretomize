@@ -4,6 +4,7 @@ import type { Accidental } from '../music/notes';
 import { getTuning } from '../music/fretboard';
 import type { SoundKit } from '../audio/sfx';
 import type { MetSound } from '../audio/metronome';
+import type { RoomGate } from '../audio/roomFilter';
 
 const tpKey = (userId: string, tuningId: string) => `${userId}::${tuningId}`;
 
@@ -63,6 +64,8 @@ interface SettingsState {
   soundKit: SoundKit;
   /** Metronome click sound timbre. */
   metSound: MetSound;
+  /** Room/speech filtering strictness ('quiet' | 'normal' | 'noisy'). */
+  roomGate: RoomGate;
   /** Measured RMS noise floor; onset threshold is derived from it. */
   noiseFloor: number;
   /** Local multi-user profiles (username only, no auth needed) */
@@ -114,6 +117,7 @@ export const useSettings = create<SettingsState>()(
       refToneOn: true,
       soundKit: 'studio' as SoundKit,
       metSound: 'woodblock' as MetSound,
+      roomGate: 'normal' as RoomGate,
       noiseFloor: 0.005,
       users: [DEFAULT_USER],
       activeUserId: 'default',
@@ -275,8 +279,11 @@ export const useSettings = create<SettingsState>()(
   ),
 );
 
-export function onsetMinLevel(noiseFloor: number, mode: 'bass' | 'guitar' = 'bass'): number {
-  return mode === 'guitar'
+export function onsetMinLevel(noiseFloor: number, mode: 'bass' | 'guitar' = 'bass', roomGate: RoomGate = 'normal'): number {
+  const base = mode === 'guitar'
     ? Math.max(0.006, noiseFloor * 3.2)
     : Math.max(0.012, noiseFloor * 4);
+  if (roomGate === 'quiet') return base * 0.85;
+  if (roomGate === 'noisy') return Math.max(base * 1.85, mode === 'guitar' ? 0.015 : 0.025);
+  return base;
 }
