@@ -41,6 +41,14 @@ export interface SiblingPositionStat {
 
 export type DueStatus = 'new' | 'overdue' | 'due' | 'scheduled';
 export type DiagnosisTone = 'good' | 'mid' | 'bad' | 'neutral';
+export type NoteGrade = 'S' | 'A' | 'B+' | 'B' | 'C' | 'D' | 'NEW';
+
+export interface ScoreBreakdown {
+  accuracy: number | null;
+  speed: number | null;
+  pitch: number | null;
+  clean: number | null;
+}
 
 export interface PositionAnalysis {
   position: Position;
@@ -88,10 +96,17 @@ export interface PositionAnalysis {
   tone: DiagnosisTone;
   verdictHeadline: string;
   coachTip: string;
+
+  overallScore: number | null;
+  grade: NoteGrade;
+  gradeLabel: string;
+  scoreBreakdown: ScoreBreakdown;
+  scoreSummary: string;
 }
 
 const DAY_MS = 86_400_000;
 const avg = (nums: number[]) => nums.reduce((s, x) => s + x, 0) / nums.length;
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
 function buildLandmarkHint(
   pos: Position,
@@ -171,23 +186,26 @@ function buildMistakes(
     if (m.detectedMidi === null) {
       key = 'timeout';
       entry = { kind: 'timeout', label: 'Timed out / no note detected', semitoneDiff: null };
-    } else if (m.detectedMidi === targetMidi) {
-      key = 'right-pitch-fail';
-      entry = {
-        kind: 'wrong-note',
-        label: 'Right note (slow / unclean / hinted)',
-        semitoneDiff: 0,
-      };
     } else {
-      const diff = m.detectedMidi - targetMidi;
-      const playedName = noteName(m.detectedMidi, accidental);
-      const fretUnit = Math.abs(diff) === 1 ? 'fret' : 'frets';
-      key = `midi:${m.detectedMidi}`;
-      entry = {
-        kind: 'wrong-note',
-        label: `${playedName} (${diff > 0 ? '+' : ''}${diff} ${fretUnit})`,
-        semitoneDiff: diff,
-      };
+      const detInt = Math.round(m.detectedMidi);
+      if (detInt === targetMidi) {
+        key = 'right-pitch-fail';
+        entry = {
+          kind: 'wrong-note',
+          label: 'Right note (slow / unclean / hinted)',
+          semitoneDiff: 0,
+        };
+      } else {
+        const diff = detInt - targetMidi;
+        const playedName = noteName(detInt, accidental);
+        const fretUnit = Math.abs(diff) === 1 ? 'fret' : 'frets';
+        key = `midi:${detInt}`;
+        entry = {
+          kind: 'wrong-note',
+          label: `${playedName} (${diff > 0 ? '+' : ''}${diff} ${fretUnit})`,
+          semitoneDiff: diff,
+        };
+      }
     }
     const cur = groups.get(key);
     if (cur) cur.count++;
@@ -321,6 +339,111 @@ function buildDiagnosis(params: {
   };
 }
 
+function computeSpeedScore(avgMs: number): number {
+  if (avgMs <= 900) return 100;
+  if (avgMs <= 1500) return Math.round(100 - ((avgMs - 900) / 600) * 20);
+  if (avgMs <= 2500) return Math.round(80 - ((avgMs - 1500) / 1000) * 35);
+  if (avgMs <= 4000) return Math.round(45 - ((avgMs - 2500) / 1500) * 30);
+  return 15;
+}
+
+function gradeForScore(score: number): { grade: NoteGrade; gradeLabel: string } {
+  if (score >= 93) return { grade: 'S', gradeLabel: 'Master Class' };
+  if (score >= 86) return { grade: 'A', gradeLabel: 'Locked In' };
+  if (score >= 78) return { grade: 'B+', gradeLabel: 'Strong' };
+  if (score >= 68) return { grade: 'B', gradeLabel: 'Solid' };
+  if (score >= 55) return { grade: 'C', gradeLabel: 'Developing' };
+  return { grade: 'D', gradeLabel: 'Needs Focus' };
+}
+
+function computeScorecard(params: {
+  totalAttempts: number;
+  recentAccPct: number | null;
+  allTimeAccPct: number | null;
+  avgMs: number | null;
+  absCents: number | null;
+  meanCents: number | null;
+  avgCleanliness: number | null;
+  hintRatePct: number | null;
+}): {
+  overallScore: number | null;
+  grade: NoteGrade;
+  gradeLabel: string;
+  scoreBreakdown: ScoreBreakdown;
+  scoreSummary: string;
+} {
+  const {
+    totalAttempts,
+    recentAccPct,
+    allTimeAccPct,
+    avgMs,
+    absCents,
+    meanCents,
+    avgCleanliness,
+    hintRatePct,
+  } = params;
+
+  if (totalAttempts === 0) {
+    return {
+      overallScore: null,
+      grade: 'NEW',
+      gradeLabel: 'Unplayed',
+      scoreBreakdown: { accuracy: null, speed: null, pitch: null, clean: null },
+      scoreSummary: 'Play this spot in Learn or Practice to generate a note scorecard.',
+    };
+  }
+
+  const accuracy =
+    recentAccPct !== null && allTimeAccPct !== null
+      ? Math.round(recentAccPct * 0.75 + allTimeAccPct * 0.25)
+      : (recentAccPct ?? allTimeAccPct ?? 0);
+  const speed = avgMs !== null ? computeSpeedScore(avgMs) : null;
+  const pitch =
+    absCents !== null ? Math.round(clamp(100 - Math.max(0, absCents - 4) * 2.2, 15, 100)) : null;
+  const clean =
+    avgCleanliness !== null
+      ? Math.round(clamp(avgCleanliness - (hintRatePct ?? 0) * 0.25, 0, 100))
+      : null;
+
+  const parts: { val: number; w: number }[] = [{ val: accuracy, w: 0.45 }];
+  if (speed !== null) parts.push({ val: speed, w: 0.25 });
+  if (pitch !== null) parts.push({ val: pitch, w: 0.15 });
+  if (clean !== null) parts.push({ val: clean, w: 0.15 });
+
+  const totalW = parts.reduce((s, p) => s + p.w, 0);
+  let raw = Math.round(parts.reduce((s, p) => s + p.val * p.w, 0) / totalW);
+  if (totalAttempts === 1) raw = Math.min(raw, 88);
+  else if (totalAttempts === 2) raw = Math.min(raw, 94);
+
+  const { grade, gradeLabel } = gradeForScore(raw);
+
+  const bits: string[] = [];
+  if (recentAccPct !== null) bits.push(`${recentAccPct}% recent acc`);
+  if (pitch !== null && meanCents !== null) {
+    bits.push(
+      Math.abs(meanCents) <= 5
+        ? 'Centered pitch'
+        : `${meanCents > 0 ? 'Sharp' : 'Flat'} (${meanCents >= 0 ? '+' : ''}${meanCents.toFixed(0)}c)`,
+    );
+  }
+  if (avgMs !== null) {
+    if (avgMs <= 1250) bits.push(`Fast ${(avgMs / 1000).toFixed(2)}s recall`);
+    else if (avgMs > 1500) bits.push('Push speed under 1.25s');
+    else bits.push(`Tight ${(avgMs / 1000).toFixed(2)}s speed`);
+  }
+  if (clean !== null && clean < 75) {
+    bits.push('Clean up string damping');
+  }
+
+  return {
+    overallScore: raw,
+    grade,
+    gradeLabel,
+    scoreBreakdown: { accuracy, speed, pitch, clean },
+    scoreSummary: bits.join(' · '),
+  };
+}
+
 /** Build a comprehensive diagnostic snapshot for a single fretboard cell/position. */
 export function analyzePosition(params: {
   position: Position;
@@ -377,7 +500,13 @@ export function analyzePosition(params: {
     ? Math.round(Math.max(...posAttempts.map((a) => a.score)))
     : null;
 
-  const hits = posAttempts.filter((a) => a.detectedMidi !== null && a.reactionMs > 0);
+  const realisticHits = posAttempts.filter(
+    (a) => a.detectedMidi !== null && a.reactionMs >= 120,
+  );
+  const hits =
+    realisticHits.length > 0
+      ? realisticHits
+      : posAttempts.filter((a) => a.detectedMidi !== null && a.reactionMs > 0);
   const avgMs = hits.length
     ? avg(hits.map((a) => a.reactionMs))
     : cell && cell.attempts > 0
@@ -394,7 +523,12 @@ export function analyzePosition(params: {
   }
 
   const pitched = posAttempts.filter(
-    (a) => a.centsErr !== null && Number.isFinite(a.centsErr),
+    (a) =>
+      a.centsErr !== null &&
+      Number.isFinite(a.centsErr) &&
+      Math.abs(a.centsErr) <= 50 &&
+      a.detectedMidi !== null &&
+      pitchClass(Math.round(a.detectedMidi)) === pc,
   );
   const meanCents = pitched.length ? avg(pitched.map((a) => a.centsErr!)) : null;
   const absCents = pitched.length
@@ -466,6 +600,17 @@ export function analyzePosition(params: {
     fret: position.fret,
   });
 
+  const scorecard = computeScorecard({
+    totalAttempts,
+    recentAccPct,
+    allTimeAccPct,
+    avgMs,
+    absCents,
+    meanCents,
+    avgCleanliness,
+    hintRatePct,
+  });
+
   return {
     position,
     noteLabel,
@@ -505,5 +650,6 @@ export function analyzePosition(params: {
     tone,
     verdictHeadline,
     coachTip,
+    ...scorecard,
   };
 }

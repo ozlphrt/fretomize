@@ -4,7 +4,7 @@ import { playReferenceNote } from '../audio/sfx';
 import type { PositionAnalysis } from '../drill/cellAnalysis';
 import { masteryColor } from '../drill/srs';
 import type { Position, Tuning } from '../music/fretboard';
-import { noteName, type Accidental } from '../music/notes';
+import { noteName, pitchClass, type Accidental } from '../music/notes';
 
 interface Props {
   analysis: PositionAnalysis;
@@ -87,6 +87,11 @@ export function NoteDetailModal({
     tone,
     verdictHeadline,
     coachTip,
+    overallScore,
+    grade,
+    gradeLabel,
+    scoreBreakdown,
+    scoreSummary,
   } = analysis;
 
   const isPlayableBias = meanCents !== null;
@@ -100,6 +105,16 @@ export function NoteDetailModal({
     avgMs === null ? '' : avgMs <= 1250 ? 'ok' : avgMs > 2100 ? 'bad' : '';
   const cleanTone =
     avgCleanliness === null ? '' : avgCleanliness >= 85 ? 'ok' : avgCleanliness < 70 ? 'bad' : '';
+  const scoreTone =
+    overallScore === null ? 'neutral' : overallScore >= 82 ? 'good' : overallScore >= 60 ? 'mid' : 'bad';
+  const formattedInterval =
+    intervalDays >= 10 ? Math.round(intervalDays) : +intervalDays.toFixed(1);
+  const scorecardItems = [
+    { label: 'ACC', val: scoreBreakdown.accuracy },
+    { label: 'SPEED', val: scoreBreakdown.speed },
+    { label: 'PITCH', val: scoreBreakdown.pitch },
+    { label: 'CLEAN', val: scoreBreakdown.clean },
+  ];
 
   const recentThree = [...recentAttempts].slice(-3).reverse();
 
@@ -164,6 +179,51 @@ export function NoteDetailModal({
             </button>
           </div>
         </header>
+
+        <div className={`nm-scorecard tone-${scoreTone}`}>
+          <div className="nm-sc-hero">
+            <span className="nm-sc-cap">NOTE SCORE</span>
+            <div className={`nm-sc-score tone-${scoreTone}`}>
+              {overallScore !== null ? overallScore : '--'}
+              {overallScore !== null && <sup className="nm-sc-outof">/100</sup>}
+            </div>
+            <div className="nm-sc-grade-row">
+              <span className={`nm-sc-grade-pill tone-${scoreTone}`}>{grade}</span>
+              <span className="nm-sc-grade-lbl">{gradeLabel}</span>
+            </div>
+          </div>
+
+          <div className="nm-sc-summary">
+            <div className="nm-sc-sum-head">
+              <span className="nm-sec-lbl">SCORECARD SUMMARY</span>
+              <span className="nm-sc-text">{scoreSummary}</span>
+            </div>
+            <div className="nm-sc-bars">
+              {scorecardItems.map((item) => {
+                const tier =
+                  item.val === null ? 'empty' : item.val >= 80 ? 'good' : item.val >= 55 ? 'mid' : 'bad';
+                return (
+                  <div key={item.label} className="nm-sc-bar-item">
+                    <div className="nm-sc-bar-top">
+                      <span className="nm-sc-bar-lbl">{item.label}</span>
+                      <span className={`nm-sc-bar-val ${tier}`}>
+                        {item.val !== null ? `${item.val}%` : '—'}
+                      </span>
+                    </div>
+                    <div className="nm-sc-track">
+                      {item.val !== null && (
+                        <div
+                          className={`nm-sc-fill ${tier}`}
+                          style={{ width: `${Math.max(4, item.val)}%` }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
         <div className="nm-kpi-row">
           <div className="tele-screen nm-kpi">
@@ -308,12 +368,14 @@ export function NoteDetailModal({
               {recentThree.length > 0 && (
                 <div className="nm-log-list">
                   {recentThree.map((a, idx) => {
+                    const targetPc = pitchClass(position.midi);
+                    const roundedMidi = a.detectedMidi !== null ? Math.round(a.detectedMidi) : null;
                     const playedText =
-                      a.detectedMidi === null
+                      roundedMidi === null
                         ? 'Timed out'
-                        : a.detectedMidi === position.midi
+                        : roundedMidi === position.midi || pitchClass(roundedMidi) === targetPc
                           ? `${noteLabel} (${a.centsErr !== null ? `${a.centsErr >= 0 ? '+' : ''}${Math.round(a.centsErr)}c` : 'ok'})`
-                          : `Played ${noteName(a.detectedMidi, accidental)}`;
+                          : `Played ${noteName(roundedMidi, accidental)}`;
                     return (
                       <div key={a.id ?? idx} className={`nm-log-row ${a.pass ? 'pass' : 'fail'}`}>
                         <span className="nm-log-badge">{a.pass ? 'PASS' : 'MISS'}</span>
@@ -365,7 +427,7 @@ export function NoteDetailModal({
         <footer className="nm-foot">
           <div className="nm-foot-meta">
             <span>
-              SRS Ease <b>{ease.toFixed(2)}</b> · Interval <b>{intervalDays}d</b> · Strength{' '}
+              SRS Ease <b>{ease.toFixed(2)}</b> · Interval <b>{formattedInterval}d</b> · Strength{' '}
               <b>{strengthPct ?? 0}%</b> · Last played <b>{formatRelativeTime(lastPlayedTs)}</b>
             </span>
           </div>

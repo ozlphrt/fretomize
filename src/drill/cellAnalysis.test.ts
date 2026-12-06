@@ -217,4 +217,94 @@ describe('analyzePosition', () => {
     expect(highSib?.status).toBe('mastered');
     expect(highSib?.recentAccPct).toBe(100);
   });
+
+  it('rounds float detectedMidi slips, excludes wrong-note cents pollution, and ignores <120ms glitches', () => {
+    const pos: Position = { string: 0, fret: 5, midi: 33 }; // A1 on E str
+    const cell = makeCell(pos, BASS.id, {
+      attempts: 5,
+      passes: 3,
+      recent: [1, 0, 0, 1, 1],
+      avgMs: 1300,
+    });
+    const attempts: AttemptRow[] = [
+      makeAttempt({ ts: NOW - 5000, targetPc: 9, string: 0, fret: 5, detectedMidi: 33.04, centsErr: 4, reactionMs: 1200, cleanliness: 90, pass: true }),
+      makeAttempt({ ts: NOW - 4000, targetPc: 9, string: 0, fret: 5, detectedMidi: 31.107, centsErr: -189, reactionMs: 1600, cleanliness: 65, score: 20, pass: false }),
+      makeAttempt({ ts: NOW - 3000, targetPc: 9, string: 0, fret: 5, detectedMidi: 30.92, centsErr: -208, reactionMs: 1500, cleanliness: 70, score: 25, pass: false }),
+      makeAttempt({ ts: NOW - 2000, targetPc: 9, string: 0, fret: 5, detectedMidi: 33, centsErr: 4, reactionMs: 10, cleanliness: 88, pass: true }), // <120ms glitch
+      makeAttempt({ ts: NOW - 1000, targetPc: 9, string: 0, fret: 5, detectedMidi: 33, centsErr: 4, reactionMs: 1100, cleanliness: 92, pass: true }),
+    ];
+
+    const res = analyzePosition({
+      position: pos,
+      tuning: BASS,
+      cells: { [cell.key]: cell },
+      attempts,
+      accidental: 'sharp',
+      now: NOW,
+    });
+
+    // Both 31.107 and 30.92 round to midi 31 (G, -2 frets)
+    expect(res.mistakes[0]).toEqual({
+      kind: 'wrong-note',
+      label: 'G (-2 frets)',
+      count: 2,
+      semitoneDiff: -2,
+    });
+    // Wrong-note -189c/-208c must NOT pollute Intonation
+    expect(res.meanCents).toBeCloseTo(4, 1);
+    expect(res.absCents).toBeCloseTo(4, 1);
+    // 10ms reaction glitch must NOT become fastestMs when realistic >=120ms hits exist
+    expect(res.fastestMs).toBe(1100);
+  });
+
+  it('computes general note score, letter grade, breakdown, and summary scorecard', () => {
+    const unplayed = analyzePosition({
+      position: { string: 1, fret: 3, midi: 36 },
+      tuning: BASS,
+      cells: {},
+      attempts: [],
+      accidental: 'sharp',
+      now: NOW,
+    });
+    expect(unplayed.overallScore).toBeNull();
+    expect(unplayed.grade).toBe('NEW');
+    expect(unplayed.gradeLabel).toBe('Unplayed');
+
+    const pos: Position = { string: 1, fret: 5, midi: 38 }; // D2
+    const masteredCell = makeCell(pos, BASS.id, {
+      attempts: 10,
+      passes: 10,
+      recent: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      intervalDays: 14,
+      due: NOW + 14 * 86_400_000,
+    });
+    const attempts = Array.from({ length: 6 }, (_, i) =>
+      makeAttempt({
+        ts: NOW - (6 - i) * 1000,
+        targetPc: 2,
+        string: 1,
+        fret: 5,
+        detectedMidi: 38,
+        centsErr: 2,
+        reactionMs: 820,
+        cleanliness: 95,
+        score: 98,
+        pass: true,
+      }),
+    );
+
+    const high = analyzePosition({
+      position: pos,
+      tuning: BASS,
+      cells: { [masteredCell.key]: masteredCell },
+      attempts,
+      accidental: 'sharp',
+      now: NOW,
+    });
+    expect(high.overallScore).toBeGreaterThanOrEqual(95);
+    expect(high.grade).toBe('S');
+    expect(high.gradeLabel).toBe('Master Class');
+    expect(high.scoreBreakdown).toEqual({ accuracy: 100, speed: 100, pitch: 100, clean: 95 });
+    expect(high.scoreSummary).toContain('Centered pitch');
+  });
 });

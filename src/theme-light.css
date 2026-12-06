@@ -1229,3 +1229,94 @@ html[data-theme="light"] .nm-foot {
 html[data-theme="light"] .nm-foot-meta b {
   color: #1c1f24;
 }
+
+
+/* Top Note Score & Scorecard Banner (Light Theme) */
+html[data-theme="light"] .nm-scorecard {
+  background: radial-gradient(ellipse at 24% 44%, #f5ecda 0%, #eadbc0 54%, #d6bf97 100%);
+  border-color: #9c8662;
+  box-shadow: inset 0 .14rem .9rem rgba(84, 52, 14, .22);
+}
+
+html[data-theme="light"] .nm-scorecard.tone-good {
+  background: radial-gradient(ellipse at 20% 44%, #e5f5eb 0%, #d4eadc 54%, #b5d8c2 100%);
+  border-color: #3f8f5c;
+}
+
+html[data-theme="light"] .nm-scorecard.tone-bad {
+  background: radial-gradient(ellipse at 20% 44%, #faebe8 0%, #f2d5cf 54%, #deb0a8 100%);
+  border-color: #bd4c40;
+}
+
+html[data-theme="light"] .nm-sc-hero {
+  border-right-color: rgba(110, 68, 18, .26);
+}
+
+html[data-theme="light"] .nm-sc-cap {
+  color: #633e18;
+}
+
+html[data-theme="light"] .nm-sc-score {
+  color: #8c3a00;
+  text-shadow: 0 1px 0 rgba(255, 250, 238, .6);
+}
+
+html[data-theme="light"] .nm-sc-score.tone-good {
+  color: #086331;
+  text-shadow: 0 1px 0 rgba(235, 255, 242, .65);
+}
+
+html[data-theme="light"] .nm-sc-score.tone-bad {
+  color: #a31b11;
+  text-shadow: 0 1px 0 rgba(255, 235, 232, .65);
+}
+
+html[data-theme="light"] .nm-sc-score.tone-neutral {
+  color: #545963;
+}
+
+html[data-theme="light"] .nm-sc-grade-pill {
+  color: #7d3d00;
+  background: #f3e4ca;
+  border-color: #c5964a;
+}
+
+html[data-theme="light"] .nm-sc-grade-pill.tone-good {
+  color: #085c2d;
+  background: #c8ebd4;
+  border-color: #429e65;
+}
+
+html[data-theme="light"] .nm-sc-grade-pill.tone-bad {
+  color: #9c1a10;
+  background: #f0cbc6;
+  border-color: #cf6b60;
+}
+
+html[data-theme="light"] .nm-sc-grade-pill.tone-neutral {
+  color: #464b54;
+  background: #e2ddd3;
+  border-color: #a69f92;
+}
+
+html[data-theme="light"] .nm-sc-grade-lbl {
+  color: #241b12;
+}
+
+html[data-theme="light"] .nm-sc-text {
+  color: #2c2116;
+}
+
+html[data-theme="light"] .nm-sc-bar-lbl {
+  color: #5c3d1e;
+}
+
+html[data-theme="light"] .nm-sc-bar-val.good { color: #086331; }
+html[data-theme="light"] .nm-sc-bar-val.mid { color: #8c3a00; }
+html[data-theme="light"] .nm-sc-bar-val.bad { color: #a31b11; }
+html[data-theme="light"] .nm-sc-bar-val.empty { color: #635d54; }
+
+html[data-theme="light"] .nm-sc-track {
+  background: #cfc8ba;
+  border-color: #a49c8d;
+}
