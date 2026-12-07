@@ -1,4 +1,4 @@
-export type SoundKit = 'studio' | 'guitar' | 'wood' | 'bass' | 'synth';
+export type SoundKit = 'studio' | 'guitar' | 'wood' | 'bass' | 'synth' | 'drums';
 
 export const SOUND_KITS: { id: SoundKit; label: string }[] = [
   { id: 'studio', label: 'Warm Rhodes' },
@@ -6,12 +6,14 @@ export const SOUND_KITS: { id: SoundKit; label: string }[] = [
   { id: 'wood', label: 'Jazz Vibes' },
   { id: 'bass', label: 'Jazz Bass' },
   { id: 'synth', label: 'Warm Analog' },
+  { id: 'drums', label: 'Kick & Cymbal' },
 ];
 
 let sharedCtx: AudioContext | null = null;
 let busCtx: AudioContext | null = null;
 let dryBus: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
+let cymbalNoiseBuf: AudioBuffer | null = null;
 
 function getAudio(): { ctx: AudioContext; bus: GainNode } | null {
   if (typeof window === 'undefined') return null;
@@ -23,6 +25,7 @@ function getAudio(): { ctx: AudioContext; bus: GainNode } | null {
       busCtx = null;
       dryBus = null;
       noiseBuf = null;
+      cymbalNoiseBuf = null;
     }
     if (sharedCtx.state === 'suspended') void sharedCtx.resume().catch(() => {});
     if (busCtx !== sharedCtx || !dryBus) {
@@ -74,6 +77,134 @@ function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
   for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   noiseBuf = buf;
   return buf;
+}
+
+function getCymbalNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (cymbalNoiseBuf && cymbalNoiseBuf.sampleRate === ctx.sampleRate) return cymbalNoiseBuf;
+  const len = Math.max(2048, Math.floor(ctx.sampleRate * 0.9));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  cymbalNoiseBuf = buf;
+  return buf;
+}
+
+function playKick(
+  ctx: AudioContext,
+  bus: AudioNode,
+  when: number,
+  peak: number,
+  startHz = 140,
+  endHz = 46,
+  dur = 0.24,
+) {
+  const osc = ctx.createOscillator();
+  const sub = ctx.createOscillator();
+  const gSub = ctx.createGain();
+  const env = ctx.createGain();
+
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(startHz, when);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(30, endHz), when + Math.min(0.085, dur * 0.4));
+
+  sub.type = 'triangle';
+  sub.frequency.setValueAtTime(startHz * 0.92, when);
+  sub.frequency.exponentialRampToValueAtTime(Math.max(28, endHz), when + Math.min(0.075, dur * 0.35));
+  gSub.gain.value = 0.28;
+
+  env.gain.setValueAtTime(0.0001, when);
+  env.gain.linearRampToValueAtTime(peak, when + 0.004);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+  addTransient(ctx, bus, when, 1800, 0.008, peak * 0.36);
+  osc.connect(env);
+  sub.connect(gSub).connect(env);
+  env.connect(bus);
+
+  osc.start(when);
+  sub.start(when);
+  osc.stop(when + dur + 0.02);
+  sub.stop(when + dur + 0.02);
+}
+
+function playCymbal(
+  ctx: AudioContext,
+  bus: AudioNode,
+  when: number,
+  peak: number,
+  dur = 0.45,
+  hpHz = 5400,
+) {
+  const src = ctx.createBufferSource();
+  src.buffer = getCymbalNoiseBuffer(ctx);
+
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.setValueAtTime(hpHz, when);
+
+  const bp1 = ctx.createBiquadFilter();
+  bp1.type = 'bandpass';
+  bp1.frequency.setValueAtTime(4200, when);
+  bp1.Q.value = 1.2;
+
+  const bp2 = ctx.createBiquadFilter();
+  bp2.type = 'bandpass';
+  bp2.frequency.setValueAtTime(7800, when);
+  bp2.Q.value = 1.4;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, when);
+  env.gain.linearRampToValueAtTime(peak, when + 0.003);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+  src.connect(hp);
+  hp.connect(env);
+  hp.connect(bp1).connect(env);
+  hp.connect(bp2).connect(env);
+  env.connect(bus);
+  src.start(when);
+  src.stop(when + dur + 0.02);
+
+  // Subtle inharmonic metallic shimmer partials
+  const metalHp = ctx.createBiquadFilter();
+  metalHp.type = 'highpass';
+  metalHp.frequency.setValueAtTime(6000, when);
+  const metalEnv = ctx.createGain();
+  metalEnv.gain.setValueAtTime(0.0001, when);
+  metalEnv.gain.linearRampToValueAtTime(peak * 0.14, when + 0.003);
+  metalEnv.gain.exponentialRampToValueAtTime(0.0001, when + Math.min(0.24, dur * 0.65));
+  metalHp.connect(metalEnv).connect(bus);
+
+  [317, 481, 619, 829].forEach((freq) => {
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.setValueAtTime(freq, when);
+    o.connect(metalHp);
+    o.start(when);
+    o.stop(when + Math.min(0.26, dur * 0.7));
+  });
+}
+
+function playDrumTom(
+  ctx: AudioContext,
+  bus: AudioNode,
+  when: number,
+  startHz: number,
+  endHz: number,
+  peak: number,
+  dur = 0.2,
+) {
+  const osc = ctx.createOscillator();
+  const env = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(startHz, when);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(40, endHz), when + Math.min(0.11, dur * 0.6));
+  env.gain.setValueAtTime(0.0001, when);
+  env.gain.linearRampToValueAtTime(peak, when + 0.004);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  osc.connect(env).connect(bus);
+  osc.start(when);
+  osc.stop(when + dur + 0.02);
 }
 
 function addTransient(ctx: AudioContext, dest: AudioNode, when: number, freqHz: number, dur: number, level: number) {
@@ -325,6 +456,17 @@ export function playHit(perfect: boolean, kit: SoundKit = 'studio'): void {
   withAudio((ctx, bus) => {
     const t = ctx.currentTime + 0.008;
 
+    if (kit === 'drums') {
+      if (perfect) {
+        playKick(ctx, bus, t, 0.24, 132, 48, 0.16);
+        playKick(ctx, bus, t + 0.095, 0.34, 148, 46, 0.26);
+        playCymbal(ctx, bus, t + 0.095, 0.22, 0.56, 5000);
+      } else {
+        playKick(ctx, bus, t, 0.3, 140, 48, 0.22);
+        playCymbal(ctx, bus, t + 0.015, 0.17, 0.34, 6200);
+      }
+      return;
+    }
     if (kit === 'bass') {
       const notes = perfect ? [82.41, 123.47, 164.81, 207.65] : [82.41, 123.47, 164.81]; // E2-B2-E3-(G#3)
       notes.forEach((f, i) => playVoice(ctx, bus, f, t + i * 0.048, 0.26, 0.23, kit));
@@ -345,6 +487,12 @@ export function playHit(perfect: boolean, kit: SoundKit = 'studio'): void {
 export function playMiss(kit: SoundKit = 'studio'): void {
   withAudio((ctx, bus) => {
     const t = ctx.currentTime + 0.008;
+    if (kit === 'drums') {
+      playDrumTom(ctx, bus, t, 130, 78, 0.22, 0.17);
+      playDrumTom(ctx, bus, t + 0.085, 102, 62, 0.24, 0.21);
+      playCymbal(ctx, bus, t, 0.08, 0.055, 7600);
+      return;
+    }
     const f1 = kit === 'bass' ? 110.0 : 220.0;
     const f2 = kit === 'bass' ? 82.41 : 164.81;
     playVoice(ctx, bus, f1, t, 0.16, 0.16, kit);
@@ -356,6 +504,18 @@ export function playMiss(kit: SoundKit = 'studio'): void {
 export function playStageChange(stage: 'groove' | 'focus', kit: SoundKit = 'studio'): void {
   withAudio((ctx, bus) => {
     const t = ctx.currentTime + 0.01;
+    if (kit === 'drums') {
+      if (stage === 'groove') {
+        playKick(ctx, bus, t, 0.26, 136, 48, 0.18);
+        playCymbal(ctx, bus, t + 0.07, 0.11, 0.06, 7400);
+        playKick(ctx, bus, t + 0.145, 0.32, 148, 46, 0.25);
+        playCymbal(ctx, bus, t + 0.145, 0.24, 0.58, 4800);
+      } else {
+        playCymbal(ctx, bus, t, 0.14, 0.22, 6400);
+        playKick(ctx, bus, t + 0.095, 0.24, 128, 48, 0.22);
+      }
+      return;
+    }
     const scale = kit === 'bass' ? 0.5 : 1;
     if (stage === 'groove') {
       [261.63, 329.63, 392.0, 523.25].forEach((f, i) => {
@@ -373,6 +533,20 @@ export function playStageChange(stage: 'groove' | 'focus', kit: SoundKit = 'stud
 export function playLevelComplete(passed: boolean, kit: SoundKit = 'studio'): void {
   withAudio((ctx, bus) => {
     const t = ctx.currentTime + 0.01;
+    if (kit === 'drums') {
+      if (passed) {
+        playKick(ctx, bus, t, 0.26, 136, 48, 0.18);
+        playCymbal(ctx, bus, t + 0.075, 0.12, 0.07, 7200);
+        playKick(ctx, bus, t + 0.15, 0.3, 144, 46, 0.22);
+        playKick(ctx, bus, t + 0.28, 0.36, 152, 44, 0.3);
+        playCymbal(ctx, bus, t + 0.28, 0.26, 0.72, 4600);
+      } else {
+        playDrumTom(ctx, bus, t, 124, 76, 0.2, 0.18);
+        playKick(ctx, bus, t + 0.16, 0.24, 130, 48, 0.24);
+        playCymbal(ctx, bus, t + 0.16, 0.12, 0.28, 6200);
+      }
+      return;
+    }
     const scale = kit === 'bass' ? 0.5 : 1;
     if (passed) {
       [261.63, 329.63, 392.0, 493.88, 587.33, 783.99].forEach((f, i) => {

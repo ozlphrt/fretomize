@@ -71,6 +71,7 @@ export function TopLevelBar() {
         {GROUPS.map((g) => (
           <button
             key={g.id}
+            type="button"
             className={group === g.id ? 'active' : ''}
             onClick={() => setGroup(g.id)}
           >
@@ -79,7 +80,11 @@ export function TopLevelBar() {
         ))}
       </div>
       <div className="top-lvl-picker">
-        <button className="sq-step mini" aria-label="Previous level" onClick={() => step(-1)}>◀</button>
+        <button type="button" className="sq-step mini" aria-label="Previous level" onClick={() => step(-1)}>
+          <svg className="step-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6" fill="none" />
+          </svg>
+        </button>
         <button
           type="button"
           className={`kunit-screen top-lvl-screen ${open ? '' : 'locked'} ${openMenu ? 'menu-open' : ''}`}
@@ -97,7 +102,11 @@ export function TopLevelBar() {
           {lp && <span className={`lvl-stat ${lp.passed ? 'ok' : ''}`}>{lp.passed ? '✓' : `${Math.round(lp.best * 100)}%`}</span>}
           <span className="lvl-caret" aria-hidden="true">{openMenu ? '▴' : '▾'}</span>
         </button>
-        <button className="sq-step mini" aria-label="Next level" onClick={() => step(1)}>▶</button>
+        <button type="button" className="sq-step mini" aria-label="Next level" onClick={() => step(1)}>
+          <svg className="step-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6" fill="none" />
+          </svg>
+        </button>
 
         {openMenu && (
           <div className="lvl-dropdown" role="listbox">

@@ -23,12 +23,14 @@ export function computeBeatOffset(
   return off;
 }
 
-export type MetSound = 'woodblock' | 'rimshot' | 'hihat' | 'beep';
+export type MetSound = 'woodblock' | 'rimshot' | 'hihat' | 'hihat-open' | 'groove' | 'beep';
 
 export const MET_SOUNDS: { id: MetSound; label: string; short: string }[] = [
   { id: 'woodblock', label: 'Woodblock', short: 'WOOD' },
   { id: 'rimshot', label: 'Rimshot', short: 'RIM' },
-  { id: 'hihat', label: 'Hi-Hat', short: 'HAT' },
+  { id: 'hihat', label: 'Closed Hat', short: 'HAT' },
+  { id: 'hihat-open', label: 'Open/Closed Hat', short: 'OHAT' },
+  { id: 'groove', label: 'Kick & Hat Groove', short: 'GROOVE' },
   { id: 'beep', label: 'Digital Beep', short: 'BEEP' },
 ];
 
@@ -78,7 +80,7 @@ export class Metronome {
     if (typeof window === 'undefined') return;
     this.sound = sound;
     if (this.ctx) {
-      this.synthClick(this.ctx, this.ctx.currentTime + 0.01, true, sound, volume);
+      this.synthClick(this.ctx, this.ctx.currentTime + 0.01, true, sound, volume, 0, 60 / Math.max(30, this.bpm), true);
       return;
     }
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -88,7 +90,7 @@ export class Metronome {
         this.previewCtx = new AC({ latencyHint: 'interactive' });
       }
       if (this.previewCtx.state === 'suspended') void this.previewCtx.resume();
-      this.synthClick(this.previewCtx, this.previewCtx.currentTime + 0.01, true, sound, volume);
+      this.synthClick(this.previewCtx, this.previewCtx.currentTime + 0.01, true, sound, volume, 0, 60 / Math.max(30, this.bpm), true);
     } catch {
       // ignore preview audio errors
     }
@@ -97,9 +99,11 @@ export class Metronome {
   private schedule() {
     const ctx = this.ctx;
     if (!ctx) return;
+    const beatSec = 60 / Math.max(30, this.bpm);
     while (this.nextBeatAudio < ctx.currentTime + 0.12) {
-      const accent = this.beatIndex % this.beatsPerBar === 0;
-      this.click(this.nextBeatAudio, accent);
+      const beatInBar = this.beatIndex % Math.max(1, this.beatsPerBar);
+      const accent = beatInBar === 0;
+      this.click(this.nextBeatAudio, accent, beatInBar, beatSec);
       // Map audio-clock time to performance.now() using hardware output timestamp when valid
       const ts = typeof ctx.getOutputTimestamp === 'function' ? ctx.getOutputTimestamp() : null;
       let perf: number;
@@ -113,43 +117,141 @@ export class Metronome {
       if (this.beats.length > 32) this.beats.shift();
       const idx = this.beatIndex;
       window.setTimeout(() => this.listeners.forEach((l) => l(idx, accent)), Math.max(0, perf - performance.now()));
-      this.nextBeatAudio += 60 / this.bpm;
+      this.nextBeatAudio += beatSec;
       this.beatIndex++;
     }
   }
 
-  private click(when: number, accent: boolean) {
+  private click(when: number, accent: boolean, beatInBar: number, beatSec: number) {
     const ctx = this.ctx!;
-    this.synthClick(ctx, when, accent, this.sound, this.volume);
+    this.synthClick(ctx, when, accent, this.sound, this.volume, beatInBar, beatSec, false);
   }
 
-  private synthClick(ctx: AudioContext, when: number, accent: boolean, sound: MetSound, volume: number) {
+  private synthClick(
+    ctx: AudioContext,
+    when: number,
+    accent: boolean,
+    sound: MetSound,
+    volume: number,
+    beatInBar = 0,
+    beatSec = 0.667,
+    isPreview = false,
+  ) {
     const peak = volume * (accent ? 0.54 : 0.36);
 
-    const playNoise = (filterType: BiquadFilterType, freqHz: number, dur: number, level: number) => {
-      const len = Math.max(256, Math.floor(ctx.sampleRate * 0.04));
-      if (!this.noiseBuf || this.noiseBuf.sampleRate !== ctx.sampleRate) {
+    const ensureNoiseBuf = () => {
+      const len = Math.max(1024, Math.floor(ctx.sampleRate * 0.5));
+      if (!this.noiseBuf || this.noiseBuf.sampleRate !== ctx.sampleRate || this.noiseBuf.length < len) {
         const b = ctx.createBuffer(1, len, ctx.sampleRate);
         const ch = b.getChannelData(0);
         for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
         this.noiseBuf = b;
       }
+      return this.noiseBuf;
+    };
+
+    const playNoise = (filterType: BiquadFilterType, freqHz: number, dur: number, level: number, at = when, q?: number) => {
       const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuf;
+      src.buffer = ensureNoiseBuf();
       const filt = ctx.createBiquadFilter();
       filt.type = filterType;
-      filt.frequency.setValueAtTime(freqHz, when);
+      filt.frequency.setValueAtTime(freqHz, at);
+      if (q !== undefined) filt.Q.value = q;
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(Math.max(0.0002, level), when);
-      gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      gain.gain.setValueAtTime(Math.max(0.0002, level), at);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
       src.connect(filt).connect(gain).connect(ctx.destination);
-      src.start(when);
-      src.stop(when + dur + 0.01);
+      src.start(at);
+      src.stop(at + dur + 0.015);
+    };
+
+    const playHat = (at: number, open: boolean, level: number) => {
+      if (!open) {
+        playNoise('highpass', 7400, 0.026, level, at);
+        return;
+      }
+      const openDur = isPreview ? 0.24 : Math.min(0.26, beatSec * 0.44);
+      playNoise('highpass', 6200, openDur, level * 0.85, at);
+      playNoise('bandpass', 8600, openDur * 0.9, level * 0.55, at, 1.8);
+    };
+
+    const playKick = (at: number, level: number) => {
+      playNoise('highpass', 1900, 0.008, level * 0.32, at);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(132, at);
+      osc.frequency.exponentialRampToValueAtTime(46, at + 0.065);
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), at + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.14);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + 0.16);
+    };
+
+    const playBackbeat = (at: number, level: number) => {
+      playNoise('bandpass', 2600, 0.032, level * 0.85, at, 1.3);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(210, at);
+      osc.frequency.exponentialRampToValueAtTime(145, at + 0.028);
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * 0.52), at + 0.002);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.04);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + 0.05);
     };
 
     if (sound === 'hihat') {
       // Closed studio hi-hat: crisp high-passed noise safely above 7kHz
       playNoise('highpass', accent ? 6800 : 7600, accent ? 0.032 : 0.02, peak * 1.15);
+      return;
+    }
+
+    if (sound === 'hihat-open') {
+      if (isPreview) {
+        playHat(when, false, peak * 1.12);
+        playHat(when + 0.16, true, peak * 0.92);
+        return;
+      }
+      playHat(when, false, peak * (accent ? 1.16 : 0.96));
+      const isLastBeat = beatInBar === Math.max(0, this.beatsPerBar - 1);
+      playHat(when + beatSec * 0.5, isLastBeat, peak * (isLastBeat ? 0.92 : 0.62));
+      return;
+    }
+
+    if (sound === 'groove') {
+      if (isPreview) {
+        playKick(when, volume * 0.62);
+        playHat(when, false, volume * 0.48);
+        playHat(when + 0.16, false, volume * 0.34);
+        playKick(when + 0.32, volume * 0.56);
+        playHat(when + 0.32, true, volume * 0.44);
+        return;
+      }
+      const nBeats = Math.max(1, this.beatsPerBar);
+      const half = beatSec * 0.5;
+      if (beatInBar === 0) {
+        playKick(when, volume * 0.64);
+        playHat(when, false, volume * 0.52);
+        playHat(when + half, false, volume * 0.3);
+      } else if (beatInBar === 1 && nBeats >= 2) {
+        playBackbeat(when, volume * 0.48);
+        playHat(when, false, volume * 0.44);
+        playHat(when + half, false, volume * 0.3);
+      } else if (beatInBar === 2 && nBeats >= 4) {
+        playKick(when, volume * 0.58);
+        playHat(when, false, volume * 0.44);
+        playKick(when + half, volume * 0.44);
+        playHat(when + half, false, volume * 0.32);
+      } else {
+        playBackbeat(when, volume * 0.48);
+        playHat(when, false, volume * 0.44);
+        playHat(when + half, true, volume * 0.42);
+      }
       return;
     }
 

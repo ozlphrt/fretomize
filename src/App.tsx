@@ -5,6 +5,7 @@ import { Drill } from './ui/Drill';
 import { Jam } from './ui/Jam';
 import { PlacementModal } from './ui/PlacementModal';
 import { Progress } from './ui/Progress';
+import { UserMenu } from './ui/UserMenu';
 import './App.css';
 import './theme-synth.css';
 import './theme-light.css';
@@ -132,13 +133,16 @@ export default function App() {
   return (
     <main className="app">
       <header className="topbar">
-        <div
-          className="logo"
-          style={{ cursor: modal ? 'pointer' : 'default' }}
-          onClick={() => setModal(null)}
-          title={modal ? 'Back to Drill console' : undefined}
-        >
-          <span className="logo-dot" /><span>FRET<b>OMIZE</b></span>
+        <div className="topbar-brand">
+          <div
+            className="logo"
+            style={{ cursor: modal ? 'pointer' : 'default' }}
+            onClick={() => setModal(null)}
+            title={modal ? 'Back to Drill console' : undefined}
+          >
+            <span className="logo-dot" /><span>FRET<b>OMIZE</b></span>
+          </div>
+          <UserMenu />
         </div>
         <div className="transport">
           <button
@@ -170,7 +174,7 @@ export default function App() {
             JAM
           </button>
           <button data-tab="map" className={`hw-tab ${modal === 'progress' ? 'active' : ''}`} onClick={() => toggleModal('progress')}>
-            MAP
+            STATS
           </button>
           <button
             data-tab="theme"

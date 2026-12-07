@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioEngine, engine } from '../audio/engine';
-import { runBeatSyncCalibration } from '../audio/beatSync';
 import { OnsetDetector } from '../audio/onset';
 import { playHit, playReferenceNote, SOUND_KITS, type SoundKit } from '../audio/sfx';
 import {
@@ -12,13 +11,14 @@ import {
   subscribeVoices,
   type VoiceOption,
 } from '../audio/speech';
-import type { Accidental } from '../music/notes';
 import { getTuning } from '../music/fretboard';
 import { exportBackup, importBackup } from '../store/backup';
 import { onsetMinLevel, useSettings } from '../store/settings';
 import { LedBar } from './Leds';
 
-type Cal = 'idle' | 'noise' | 'latency-wait' | 'latency-go' | 'sync' | 'done';
+type Cal = 'idle' | 'noise' | 'latency-wait' | 'latency-go' | 'done';
+
+const UI_SCALES = [1, 1.15, 1.3, 0.85] as const;
 
 const VOICE_SAMPLES = [
   'F sharp, A string',
@@ -48,7 +48,6 @@ export function Settings({
 
   const cancel = useRef(false);
   const busyRef = useRef(false);
-  const syncAbortRef = useRef<AbortController | null>(null);
   const previewTokenRef = useRef(0);
 
   useEffect(() => {
@@ -87,7 +86,6 @@ export function Settings({
     void AudioEngine.listInputs().then(setDevices);
     return () => {
       cancel.current = true;
-      syncAbortRef.current?.abort();
       stopSpeech();
       if (busyRef.current) {
         busyRef.current = false;
@@ -168,69 +166,51 @@ export function Settings({
     }
   }
 
-  async function syncBeat() {
-    if (syncAbortRef.current) {
-      syncAbortRef.current.abort();
-      syncAbortRef.current = null;
-      busyRef.current = false;
-      onAudioBusyChange?.(false);
-      setCal('idle');
-      setMsg('Beat sync cancelled');
-      return;
-    }
-    const ctrl = new AbortController();
-    syncAbortRef.current = ctrl;
-    busyRef.current = true;
-    onAudioBusyChange?.(true);
-    setCal('sync');
-    setMsg(`Count-in (${Math.min(100, Math.max(70, s.bpm))} BPM)… pluck on 4 clicks`);
-    try {
-      const res = await runBeatSyncCalibration({
-        deviceId: s.deviceId || undefined,
-        noiseFloor: s.noiseFloor,
-        mode: getTuning(s.tuningId).category,
-        bpm: s.bpm,
-        volume: s.metVolume,
-        signal: ctrl.signal,
-        onProgress: (label, count, total) => {
-          if (ctrl.signal.aborted) return;
-          if (label === 'COUNT IN…') setMsg(`Count-in… pluck on next ${total} clicks`);
-          else if (count < total) setMsg(`Listening (${count}/${total}) — keep plucking on click`);
-        },
-      });
-      if (ctrl.signal.aborted) return;
-      if (res) {
-        s.set({ beatOffsetMs: res.offsetMs });
-        setMsg(`Beat sync saved: ${res.offsetMs >= 0 ? '+' : ''}${res.offsetMs}ms`);
-      } else {
-        setMsg('Could not detect plucks — check mic level');
-      }
-      setCal('done');
-    } catch (e) {
-      if (!ctrl.signal.aborted) {
-        setMsg((e as Error).message);
-        setCal('done');
-      }
-    } finally {
-      if (syncAbortRef.current === ctrl) syncAbortRef.current = null;
-      busyRef.current = false;
-      onAudioBusyChange?.(false);
-    }
-  }
-
   const calBusy = cal !== 'idle' && cal !== 'done';
+
+  const scaleLabel = s.uiScale === 1 ? 'AUTO' : `${Math.round(s.uiScale * 100)}%`;
 
   return (
     <div className="setup-dock" data-testid="setup-dock">
       <section className="module p-dock-card p-dock-audio">
         <header>
           <span>AUDIO &amp; VOICE</span>
-          <div className="top-seg theme-seg" role="group" aria-label="Theme">
-            <button type="button" className={s.theme === 'dark' ? 'active' : ''} onClick={() => s.set({ theme: 'dark' })}>
-              DARK
+          <div className="dock-head-toggles">
+            <button
+              type="button"
+              className="head-toggle on"
+              title="Toggle accidental note spelling between Sharps (♯) and Flats (♭)"
+              onClick={() => s.set({ accidental: s.accidental === 'sharp' ? 'flat' : 'sharp' })}
+            >
+              NOTES: {s.accidental === 'sharp' ? '♯' : '♭'}
             </button>
-            <button type="button" className={s.theme === 'light' ? 'active' : ''} onClick={() => s.set({ theme: 'light' })}>
-              LIGHT
+            <button
+              type="button"
+              className={`head-toggle ${s.refToneOn ? 'on' : ''}`}
+              aria-pressed={s.refToneOn}
+              title="Play warm reference pitch on New Note intro steps"
+              onClick={() => {
+                const next = !s.refToneOn;
+                s.set({ refToneOn: next });
+                if (next) {
+                  const t = getTuning(s.tuningId);
+                  playReferenceNote(t.strings[0], { isGuitar: t.category === 'guitar', a4: s.a4 });
+                }
+              }}
+            >
+              {s.refToneOn ? 'TONE ON' : 'TONE OFF'}
+            </button>
+            <button
+              type="button"
+              className={`head-toggle ${s.uiScale !== 1 ? 'on' : ''}`}
+              title="Cycle interface scale multiplier (Auto Fit / 115% / 130% / 85%)"
+              onClick={() => {
+                const idxCur = UI_SCALES.indexOf(s.uiScale as (typeof UI_SCALES)[number]);
+                const next = UI_SCALES[(idxCur + 1) % UI_SCALES.length];
+                s.set({ uiScale: next });
+              }}
+            >
+              SCALE: {scaleLabel}
             </button>
           </div>
         </header>
@@ -251,32 +231,6 @@ export function Settings({
                 SCAN
               </button>
             </div>
-          </div>
-
-          <div className="dock-field">
-            <span className="kunit-label">NOTES</span>
-            <select
-              aria-label="Note spelling"
-              value={s.accidental}
-              onChange={(e) => s.set({ accidental: e.target.value as Accidental })}
-            >
-              <option value="sharp">Sharps (♯)</option>
-              <option value="flat">Flats (♭)</option>
-            </select>
-          </div>
-
-          <div className="dock-field">
-            <span className="kunit-label">SCALE</span>
-            <select
-              aria-label="UI Scale"
-              value={s.uiScale}
-              onChange={(e) => s.set({ uiScale: Number(e.target.value) })}
-            >
-              <option value={0.85}>85%</option>
-              <option value={1}>Auto Fit</option>
-              <option value={1.15}>115%</option>
-              <option value={1.3}>130%</option>
-            </select>
           </div>
         </div>
 
@@ -320,7 +274,7 @@ export function Settings({
             </div>
           </div>
 
-          <div className="dock-field">
+          <div className="dock-field dock-kit-field">
             <span className="kunit-label">SFX KIT</span>
             <select
               aria-label="Sound kit"
@@ -338,26 +292,6 @@ export function Settings({
               ))}
             </select>
           </div>
-
-          <div className="dock-field">
-            <span className="kunit-label">REF TONE</span>
-            <button
-              type="button"
-              className={`head-toggle dock-tone-btn ${s.refToneOn ? 'on' : ''}`}
-              aria-pressed={s.refToneOn}
-              title="Play warm reference pitch on New Note intro steps"
-              onClick={() => {
-                const next = !s.refToneOn;
-                s.set({ refToneOn: next });
-                if (next) {
-                  const t = getTuning(s.tuningId);
-                  playReferenceNote(t.strings[0], { isGuitar: t.category === 'guitar', a4: s.a4 });
-                }
-              }}
-            >
-              {s.refToneOn ? 'TONE ON' : 'TONE OFF'}
-            </button>
-          </div>
         </div>
       </section>
 
@@ -366,7 +300,7 @@ export function Settings({
           <span>CALIBRATION &amp; MEMORY</span>
           <div className="dock-head-status">
             {cal === 'noise' && <LedBar value={Math.min(1, level * 20)} segments={10} />}
-            <span className={`dock-status-chip ${cal === 'latency-go' || cal === 'sync' ? 'live' : ''}`} title={msg || 'Ready'}>
+            <span className={`dock-status-chip ${cal === 'latency-go' ? 'live' : ''}`} title={msg || 'Ready'}>
               {msg || 'READY'}
             </span>
           </div>
@@ -412,25 +346,14 @@ export function Settings({
             disabled={calBusy}
             onClick={() => void calibrate()}
           >
-            {calBusy && cal !== 'sync' ? 'CALIBRATING…' : 'CALIBRATE ▶'}
-          </button>
-          <button
-            type="button"
-            className="hw-action amber"
-            disabled={calBusy && cal !== 'sync'}
-            onClick={() => void syncBeat()}
-          >
-            {cal === 'sync' ? 'STOP SYNC ■' : 'SYNC BEAT ▶'}
+            {calBusy ? 'CALIBRATING…' : 'CALIBRATE ▶'}
           </button>
           {onOpenPlacement && (
             <button
               type="button"
               className="hw-action cream"
               data-setup-placement
-              onClick={() => {
-                syncAbortRef.current?.abort();
-                onOpenPlacement();
-              }}
+              onClick={() => onOpenPlacement()}
             >
               {s.placement ? 'RETAKE SKILL CHECK ▶' : 'SKILL CHECK ▶'}
             </button>

@@ -658,7 +658,7 @@ export function PlacementModal({ mode, onClose, onLaunchPlan, onOpenMap }: Props
                   onOpenMap();
                 }}
               >
-                VIEW IN MAP
+                VIEW IN STATS
               </button>
               <button
                 type="button"

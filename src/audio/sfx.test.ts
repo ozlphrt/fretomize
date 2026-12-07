@@ -9,8 +9,8 @@ import {
 } from './sfx';
 
 describe('sfx sound pack', () => {
-  it('exposes all five musical instrument feedback kits', () => {
-    expect(SOUND_KITS.map((k) => k.id)).toEqual(['studio', 'guitar', 'wood', 'bass', 'synth']);
+  it('exposes all six musical instrument and percussion feedback kits', () => {
+    expect(SOUND_KITS.map((k) => k.id)).toEqual(['studio', 'guitar', 'wood', 'bass', 'synth', 'drums']);
   });
 
   it('acts as a safe no-op in environments without Web Audio', () => {
@@ -67,6 +67,14 @@ describe('sfx sound pack', () => {
       playMiss('studio');
       await new Promise((r) => setTimeout(r, 15));
       expect(startedOscs).toBeGreaterThanOrEqual(4);
+
+      const beforeDrums = startedOscs;
+      playHit(true, 'drums');
+      playMiss('drums');
+      playStageChange('groove', 'drums');
+      playLevelComplete(true, 'drums');
+      await new Promise((r) => setTimeout(r, 15));
+      expect(startedOscs - beforeDrums).toBeGreaterThanOrEqual(8);
     } finally {
       Object.defineProperty(globalThis, 'window', { value: prevWin, configurable: true });
     }

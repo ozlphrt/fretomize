@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { masteryColor } from '../drill/srs';
 import {
   cellKey,
@@ -17,8 +17,6 @@ import { FLAT_NAMES, isNatural, noteName, SHARP_NAMES } from '../music/notes';
 import {
   loadAttempts,
   loadCells,
-  purgeDeletedUser,
-  resetActiveUserStats,
   type AttemptRow,
 } from '../store/db';
 import { useSettings } from '../store/settings';
@@ -57,13 +55,6 @@ export function Progress({
   const [hovered, setHovered] = useState<Position | null>(null);
   const [selectedPos, setSelectedPos] = useState<Position | null>(null);
 
-  // User profile creation & stat-reset confirmation states
-  const [addingUser, setAddingUser] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [reloadTick, setReloadTick] = useState(0);
-
   useEffect(() => {
     let alive = true;
     setSelectedPos(null);
@@ -75,36 +66,10 @@ export function Progress({
     return () => {
       alive = false;
     };
-  }, [tuning.id, settings.activeUserId, reloadTick]);
+  }, [tuning.id, settings.activeUserId, settings.statsVersion]);
 
   const activeUser = settings.users.find((u) => u.id === settings.activeUserId) ?? settings.users[0];
   const pcNames = settings.accidental === 'flat' ? FLAT_NAMES : SHARP_NAMES;
-
-  function handleCreateUser(e: FormEvent) {
-    e.preventDefault();
-    const created = settings.createUser(newName);
-    if (created) {
-      setNewName('');
-      setAddingUser(false);
-      setConfirmReset(false);
-      setConfirmDelete(false);
-      setReloadTick((t) => t + 1);
-    }
-  }
-
-  async function handleConfirmReset() {
-    await resetActiveUserStats();
-    setConfirmReset(false);
-    setReloadTick((t) => t + 1);
-  }
-
-  async function handleConfirmDeleteUser() {
-    const targetId = settings.activeUserId;
-    settings.deleteUser(targetId);
-    await purgeDeletedUser(targetId);
-    setConfirmDelete(false);
-    setReloadTick((t) => t + 1);
-  }
 
   function launchWeakestDrill() {
     setSelectedPos(null);
@@ -317,64 +282,6 @@ export function Progress({
               <button className={lens === 'speed' ? 'active' : ''} onClick={() => setLens('speed')}>SPEED</button>
               <button className={lens === 'weak' ? 'active' : ''} onClick={() => setLens('weak')}>WEAK / DUE</button>
             </div>
-          </div>
-
-          <div className="map-user-bar">
-            <label className="user-picker-lbl">
-              <span>USER</span>
-              <select
-                value={settings.activeUserId}
-                onChange={(e) => {
-                  settings.switchUser(e.target.value);
-                  setConfirmReset(false);
-                  setConfirmDelete(false);
-                }}
-              >
-                {settings.users.map((u) => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
-                ))}
-              </select>
-            </label>
-
-            {addingUser ? (
-              <form className="user-add-form" onSubmit={handleCreateUser}>
-                <input
-                  type="text"
-                  className="user-input"
-                  placeholder="Username…"
-                  maxLength={24}
-                  autoFocus
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                />
-                <button type="submit" className="head-key amber" disabled={!newName.trim()}>ADD</button>
-                <button type="button" className="head-key neutral" onClick={() => { setAddingUser(false); setNewName(''); }}>✕</button>
-              </form>
-            ) : confirmReset ? (
-              <div className="confirm-strip">
-                <span className="confirm-lbl">WIPE {activeUser?.name.toUpperCase()}?</span>
-                <button type="button" className="quit-key" onClick={() => void handleConfirmReset()}>YES, RESET</button>
-                <button type="button" className="head-key neutral" onClick={() => setConfirmReset(false)}>CANCEL</button>
-              </div>
-            ) : confirmDelete ? (
-              <div className="confirm-strip">
-                <span className="confirm-lbl">DELETE {activeUser?.name.toUpperCase()}?</span>
-                <button type="button" className="quit-key" onClick={() => void handleConfirmDeleteUser()}>DELETE</button>
-                <button type="button" className="head-key neutral" onClick={() => setConfirmDelete(false)}>CANCEL</button>
-              </div>
-            ) : (
-              <div className="user-actions">
-                <button type="button" className="head-key neutral" onClick={() => setAddingUser(true)}>+ NEW USER</button>
-                {settings.users.length > 1 && (
-                  <button type="button" className="head-key neutral" title="Remove this user profile" onClick={() => setConfirmDelete(true)}>
-                    REMOVE
-                  </button>
-                )}
-                <button type="button" className="quit-key" onClick={() => setConfirmReset(true)}>
-                  RESET STATS
-                </button>
-              </div>
-            )}
           </div>
         </header>
 

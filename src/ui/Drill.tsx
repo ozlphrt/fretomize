@@ -1282,11 +1282,31 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
               </button>
               <button
                 type="button"
-                className="quit-key"
+                className="head-toggle voice-toggle-btn session-theme-btn on"
+                aria-pressed={settings.theme === 'light'}
+                aria-label={settings.theme === 'dark' ? 'Switch to light studio theme' : 'Switch to dark studio theme'}
+                title={settings.theme === 'dark' ? 'Theme: Dark (click for Light)' : 'Theme: Light (click for Dark)'}
                 tabIndex={rackOpen ? 0 : -1}
-                onClick={() => settings.set({ rackOpen: false })}
+                data-session-theme
+                onClick={() => settings.set({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
               >
-                HIDE ◂
+                {settings.theme === 'dark' ? (
+                  <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                    <path d="M20.2 14.4A8.2 8.2 0 0 1 9.6 3.8a8.5 8.5 0 1 0 10.6 10.6Z" fill="none" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4.2" fill="none" />
+                    <line x1="12" y1="2.2" x2="12" y2="4.8" />
+                    <line x1="12" y1="19.2" x2="12" y2="21.8" />
+                    <line x1="2.2" y1="12" x2="4.8" y2="12" />
+                    <line x1="19.2" y1="12" x2="21.8" y2="12" />
+                    <line x1="5.1" y1="5.1" x2="6.9" y2="6.9" />
+                    <line x1="17.1" y1="17.1" x2="18.9" y2="18.9" />
+                    <line x1="18.9" y1="5.1" x2="17.1" y2="6.9" />
+                    <line x1="6.9" y1="17.1" x2="5.1" y2="18.9" />
+                  </svg>
+                )}
               </button>
             </div>
           </header>
@@ -1431,29 +1451,26 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       <section className="module p-live-console">
         <header className="live-head">
           <div className="live-head-l">
-            <span
-              className="live-title"
-              onClick={() => settings.set({ rackOpen: !rackOpen })}
-              title="Toggle SESSION & METRONOME controls"
-              style={{ cursor: 'pointer' }}
-            >
-              {activeLevel ? activeLevel.title.toUpperCase() : 'FRETOMIZE STAGE'}
-            </span>
-            {isRunning && (
-              <span className="step-pill">
-                STEP {String(idx + 1).padStart(2, '0')}/{String(steps.length).padStart(2, '0')}
-              </span>
-            )}
-            {!isRunning && savedSnap && (
-              <span className="step-pill">STEP {String(savedSnap.idx + 1).padStart(2, '0')}/{String(savedSnap.steps.length).padStart(2, '0')}</span>
-            )}
-            {!isRunning && lp && (
-              <span className="step-pill">BEST {Math.round(lp.best * 100)}%{lp.passed ? ' ✓' : ''}</span>
-            )}
-            {settings.users.length > 1 && (
-              <span className="step-pill user-pill" title="Active user profile (switch in MAP)">
-                @{settings.users.find((u) => u.id === settings.activeUserId)?.name ?? 'Player'}
-              </span>
+            {isRunning ? (
+              <>
+                <span className="live-title">
+                  {activeLevel ? activeLevel.title.toUpperCase() : 'FRETOMIZE STAGE'}
+                </span>
+                <span className="step-pill">
+                  STEP {String(idx + 1).padStart(2, '0')}/{String(steps.length).padStart(2, '0')}
+                </span>
+              </>
+            ) : (
+              <>
+                <div className="drawer-program-bar stage-program-bar">
+                  <TopLevelBar />
+                </div>
+                {savedSnap && (
+                  <span className="step-pill">
+                    STEP {String(savedSnap.idx + 1).padStart(2, '0')}/{String(savedSnap.steps.length).padStart(2, '0')}
+                  </span>
+                )}
+              </>
             )}
           </div>
           <div className="live-head-r">
@@ -1513,60 +1530,6 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
 
         <div className="live-deck">
           <div className="live-left">
-            <div className="drawer-program-bar stage-program-bar">
-              <TopLevelBar />
-              {(() => {
-                const pl = settings.placement;
-                const nextTarget = pl
-                  ? !settings.progress[pl.recommendedLessonId]?.passed
-                    ? { group: 'lessons' as const, id: pl.recommendedLessonId, tag: 'LESSON' }
-                    : !settings.progress[pl.nextGateId]?.passed
-                      ? { group: 'trials' as const, id: pl.nextGateId, tag: 'GATE' }
-                      : { group: 'clinic' as const, id: pl.recommendedClinicId, tag: 'CLINIC' }
-                  : null;
-                const nextTitle = nextTarget ? (levels.find((l) => l.id === nextTarget.id)?.title ?? nextTarget.id) : '';
-                return pl && nextTarget ? (
-                  <div className="drawer-plan-pill" data-testid="drawer-plan-pill">
-                    <span className="dp-badge">PLAN · STG {pl.placedStage}</span>
-                    <button
-                      type="button"
-                      className="dp-jump"
-                      title={`Jump to recommended ${nextTarget.tag.toLowerCase()}: ${nextTitle}`}
-                      onClick={() => settings.set({ lastGroup: nextTarget.group, selectedLevelId: nextTarget.id })}
-                    >
-                      {nextTarget.tag}: {nextTitle} ▶
-                    </button>
-                    {onOpenPlacement && (
-                      <button
-                        type="button"
-                        className="dp-retake"
-                        title="Retake 2-minute placement skill check"
-                        onClick={() => {
-                          if (isRunning) stopToIdle();
-                          onOpenPlacement();
-                        }}
-                      >
-                        ↻
-                      </button>
-                    )}
-                  </div>
-                ) : onOpenPlacement ? (
-                  <div className="drawer-plan-pill empty" data-testid="drawer-plan-pill">
-                    <span className="dp-badge">NO PLAN YET</span>
-                    <button
-                      type="button"
-                      className="dp-jump"
-                      onClick={() => {
-                        if (isRunning) stopToIdle();
-                        onOpenPlacement();
-                      }}
-                    >
-                      TAKE 2-MIN SKILL CHECK ▶
-                    </button>
-                  </div>
-                ) : null;
-              })()}
-            </div>
             <div className={`crt hero with-meters ${isMicLive ? 'mic-live' : 'mic-dim'} ${crtVerdict}`}>
               <div className="crt-glass">
                 <div className="crt-top-bar">
@@ -1671,6 +1634,51 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                     </div>
                   )}
                 </div>
+                {!isRunning && !isDone && (() => {
+                  const pl = settings.placement;
+                  const nextTarget = pl
+                    ? !settings.progress[pl.recommendedLessonId]?.passed
+                      ? { group: 'lessons' as const, id: pl.recommendedLessonId, tag: 'LESSON' }
+                      : !settings.progress[pl.nextGateId]?.passed
+                        ? { group: 'trials' as const, id: pl.nextGateId, tag: 'GATE' }
+                        : { group: 'clinic' as const, id: pl.recommendedClinicId, tag: 'CLINIC' }
+                    : null;
+                  const nextTitle = nextTarget ? (levels.find((l) => l.id === nextTarget.id)?.title ?? nextTarget.id) : '';
+                  return pl && nextTarget ? (
+                    <div className="drawer-plan-pill brief-plan-pill" data-testid="drawer-plan-pill">
+                      <span className="dp-badge">MY PLAN · STG {pl.placedStage}</span>
+                      <button
+                        type="button"
+                        className="dp-jump"
+                        title={`Jump to recommended ${nextTarget.tag.toLowerCase()}: ${nextTitle}`}
+                        onClick={() => settings.set({ lastGroup: nextTarget.group, selectedLevelId: nextTarget.id })}
+                      >
+                        {nextTarget.tag}: {nextTitle} ▶
+                      </button>
+                      {onOpenPlacement && (
+                        <button
+                          type="button"
+                          className="dp-retake"
+                          title="Retake 2-minute placement skill check"
+                          onClick={() => onOpenPlacement()}
+                        >
+                          ↻
+                        </button>
+                      )}
+                    </div>
+                  ) : onOpenPlacement ? (
+                    <div className="drawer-plan-pill brief-plan-pill empty" data-testid="drawer-plan-pill">
+                      <span className="dp-badge">NO PLAN YET</span>
+                      <button
+                        type="button"
+                        className="dp-jump"
+                        onClick={() => onOpenPlacement()}
+                      >
+                        TAKE 2-MIN SKILL CHECK ▶
+                      </button>
+                    </div>
+                  ) : null;
+                })()}
               </div>
             </div>
           </div>

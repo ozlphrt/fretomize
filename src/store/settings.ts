@@ -88,7 +88,10 @@ interface SettingsState {
   placement: PlacementPlan | null;
   /** First-launch placement prompt dismissed per `${userId}::${tuningId}` */
   placementDismissed: Record<string, boolean>;
-  set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress' | 'applyPlacement' | 'dismissPlacement'>>) => void;
+  /** Incremented after topbar/profile mutations so active STATS listeners reload cleanly. */
+  statsVersion: number;
+  set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress' | 'applyPlacement' | 'dismissPlacement' | 'statsVersion' | 'bumpStatsVersion'>>) => void;
+  bumpStatsVersion: () => void;
   recordLevel: (id: string, passRate: number, threshold?: number) => void;
   applyPlacement: (plan: PlacementPlan) => void;
   dismissPlacement: () => void;
@@ -142,6 +145,8 @@ export const useSettings = create<SettingsState>()(
       tuningPlacement: {},
       placement: null,
       placementDismissed: {},
+      statsVersion: 0,
+      bumpStatsVersion: () => set((s) => ({ statsVersion: s.statsVersion + 1 })),
       set: (p) => {
         const s = get();
         if (p.tuningId !== undefined && p.tuningId !== s.tuningId) {
@@ -344,6 +349,10 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: 'fretomize-settings',
+      partialize: (state) => {
+        const { statsVersion: _sv, ...persisted } = state;
+        return persisted;
+      },
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<SettingsState>;
         const users = Array.isArray(p.users) && p.users.length > 0 ? p.users : [DEFAULT_USER];
