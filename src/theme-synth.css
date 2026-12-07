@@ -9964,9 +9964,24 @@ button.top-lvl-screen {
 .pm-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: .45rem;
+  align-items: stretch;
+  gap: .5rem;
   padding-top: .2rem;
+}
+
+.module .pm-foot > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.85rem;
+  height: auto !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  padding-left: 1.1rem !important;
+  padding-right: 1.1rem !important;
+  border-radius: .4rem !important;
+  font-size: .86rem !important;
+  letter-spacing: .08em !important;
 }
 
 /* Controls drawer inline MY PLAN pill */
