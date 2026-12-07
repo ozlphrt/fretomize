@@ -94,7 +94,7 @@ export function scheduleMistakeReinforcement<T extends ReinforceableStep>(
     const insertAt = findInsertIndex(nextSteps, idx, gap, key);
     const clone: T = {
       ...cur,
-      kind: 'review' as StepKind,
+      kind: cur.kind ? ('review' as StepKind) : undefined,
       reinforced: true,
       first: true,
     };

@@ -20,7 +20,7 @@ import { cellKey, newCell, reviewCell, type Cell } from '../drill/cells';
 import { newCard, pickWeighted, reviewCard, type Card } from '../drill/srs';
 import { getTuning, midiRangeOf, positionsForPitchClass, stringDisplayName, type Position } from '../music/fretboard';
 import { freqToMidi, noteWithOctave, pitchClass } from '../music/notes';
-import { db, loadCards, loadCells } from '../store/db';
+import { db, loadAttempts, loadCards, loadCells } from '../store/db';
 import { onsetMinLevel, PASS_RATE_TO_UNLOCK, useSettings } from '../store/settings';
 import { Fretboard, type FretMarker } from './Fretboard';
 import { LedBar, LedRows } from './Leds';
@@ -32,6 +32,7 @@ import { TopLevelBar } from './TopLevelBar';
 
 type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
 const PREP_MS = 900;
+const CONT_PREP_MS = 420;
 const COLLECT_MS = 700;
 const GUITAR_COLLECT_MS = 520;
 const LEARN_MAX_LIMIT_MS = 8000;
@@ -65,7 +66,7 @@ export function Drill() {
     return () => window.clearTimeout(t);
   }, [rackOpen]);
   const levels = getLevels(tuning.strings.length);
-  const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'learn');
+  const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'lessons');
   const groupLevels = levels.filter((l) => l.group === group);
   const selected = groupLevels.find((l) => l.id === settings.selectedLevelId)
     ?? groupLevels.find((l) => (free || isUnlocked(l, settings.progress, levels)) && !settings.progress[l.id]?.passed)
@@ -106,6 +107,7 @@ export function Drill() {
   const noiseTimerRef = useRef<number | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
+  const [patternResults, setPatternResults] = useState<Record<number, boolean>>({});
 
   const st = useRef({
     phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, promptT: 0, onsetT: 0,
@@ -176,6 +178,7 @@ export function Drill() {
     }
     if (cfg.speakNotes && speechSupported()) {
       const activeTuning = getTuning(cfg.tuningId);
+      const isPatternCont = !s.first && (s.patternLen ?? 0) > 1 && s.kind === undefined;
       const cueText = formatSpokenCue({
         answer: s.answer,
         prompt: s.prompt,
@@ -183,26 +186,37 @@ export function Drill() {
         fret: s.position?.fret,
         isIntro: s.kind === 'intro',
         isLesson: s.kind !== undefined,
+        patternIdx: s.patternIdx,
+        patternLen: s.patternLen,
+        degree: s.degree,
         focusStringLabel:
           !s.position && cfg.stringFocus >= 0 && cfg.stringFocus < activeTuning.strings.length
             ? stringDisplayName(activeTuning, cfg.stringFocus)
             : undefined,
       });
       const minPrep = new Promise<void>((resolve) => {
-        window.setTimeout(resolve, 650);
+        window.setTimeout(resolve, isPatternCont ? 260 : 650);
       });
-      void Promise.all([minPrep, speakCue(cueText, { rate: 0.96, voiceURI: cfg.voiceURI })]).then(() => {
+      void Promise.all([
+        minPrep,
+        speakCue(cueText, {
+          rate: isPatternCont ? 1.04 : 0.96,
+          maxMs: isPatternCont ? 1800 : undefined,
+          voiceURI: cfg.voiceURI,
+        }),
+      ]).then(() => {
         if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
         prepTimerRef.current = window.setTimeout(() => {
           prepTimerRef.current = null;
           openListenGate();
-        }, 140);
+        }, isPatternCont ? 80 : 140);
       });
     } else {
+      const isPatternCont = !s.first && (s.patternLen ?? 0) > 1 && s.kind === undefined;
       prepTimerRef.current = window.setTimeout(() => {
         prepTimerRef.current = null;
         openListenGate();
-      }, PREP_MS);
+      }, isPatternCont ? CONT_PREP_MS : PREP_MS);
     }
   }
 
@@ -295,6 +309,10 @@ export function Drill() {
 
     if (s?.kind === 'intro') return;
     const clean = res.pass && !r.hinted;
+    if ((s?.patternLen ?? 0) > 1) {
+      const curIdx = idxRef.current;
+      setPatternResults((prev) => ({ ...prev, [curIdx]: res.pass }));
+    }
     r.streak = clean ? r.streak + 1 : 0;
     r.missStreak = clean ? 0 : r.missStreak + 1;
 
@@ -575,6 +593,7 @@ export function Drill() {
       const r = st.current;
       r.cards = await loadCards();
       r.cells = await loadCells(tuning.id);
+      const attempts = lv.plan ? await loadAttempts(tuning.id) : [];
       r.lesson = !!lv.plan;
       r.levelRelaxed = !!lv.relaxedTiming;
       r.levelPassed = passed;
@@ -606,16 +625,17 @@ export function Drill() {
       const flat: FlatStep[] = [];
 
       if (lv.plan) {
-        const plan = lv.plan({ tuning, cells: r.cells, acc: settings.accidental, now: Date.now() });
+        const plan = lv.plan({ tuning, cells: r.cells, attempts, acc: settings.accidental, now: Date.now() });
         plan.forEach((p: PlanStep) => flat.push({ ...p, itemTitle: lv.title, first: false }));
       } else if (lv.make) {
         const chooser = (pool: number[]) => pickWeighted(pool, r.cards);
         const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
         for (let i = 0; i < lv.items; i++) {
           const it = lv.make(settings.accidental, chooser);
+          const bindSingleString = focus >= 0 && it.steps.length === 1;
           it.steps.forEach((s, k) => {
             const fs: FlatStep = { ...s, itemTitle: it.title, first: k === 0 };
-            if (focus >= 0) {
+            if (bindSingleString) {
               const open = tuning.strings[focus];
               const limit = Math.max(5, Math.min(12, settings.maxFret || 12));
               let frets = Array.from({ length: limit + 1 }, (_, f) => f).filter((f) => pitchClass(open + f) === s.pc);
@@ -637,6 +657,7 @@ export function Drill() {
       setLevel(lv);
       setSteps(flat);
       stepsRef.current = flat;
+      setPatternResults({});
       setScored([]);
       scoredRef.current = [];
       clearSession();
@@ -767,6 +788,7 @@ export function Drill() {
     setLiveVerdict(null);
     setAdaptiveBanner(null);
     setReinforceNote(null);
+    setPatternResults({});
     void engine.stop();
     metronome.stop();
     setMetRunning(false);
@@ -883,14 +905,18 @@ export function Drill() {
       ? previewString
       : undefined;
 
+  const isPatternStep = Boolean(step && !step.reinforced && (step.patternLen ?? 0) > 1);
+  const isHiddenTheory = Boolean(step && !step.kind && step.prompt !== step.answer);
   const crtNote = isDone
     ? avg.toFixed(0)
     : isRunning && step
       ? (isRes
         ? step.answer
-        : step.position && step.prompt !== step.answer && step.prompt.startsWith(step.answer)
-          ? step.answer
-          : step.prompt)
+        : isPatternStep
+          ? (step.degree ?? `${(step.patternIdx ?? 0) + 1}/${step.patternLen}`)
+          : step.position && step.prompt !== step.answer && step.prompt.startsWith(step.answer)
+            ? step.answer
+            : step.prompt)
       : previewNote;
   const crtVerdict: '' | 'pass' | 'fail' = isRes
     ? (result!.pass ? 'pass' : 'fail')
@@ -914,26 +940,57 @@ export function Drill() {
     ? 'AVG SCORE'
     : isRunning && step
       ? (isRes
-        ? (step.position ? `${stringName(step.position)} STR · ${step.position.fret === 0 ? 'OPEN (0)' : `FRET ${step.position.fret}`}` : 'ANSWER')
-        : (step.position
-          ? (step.position.fret === 0
-            ? `${stringName(step.position)} STR · OPEN (${targetOctNote})`
-            : step.position.fret === 12
-              ? `${stringName(step.position)} STR · FRET 12 (${targetOctNote})`
-              : (step.kind === 'intro' || hint)
-                ? `${stringName(step.position)} STR · FRET ${step.position.fret}`
-                : `${stringName(step.position)} STR · ${targetOctNote}${step.kind ? ` · ${kindLabel[step.kind]}` : ''}`)
-          : 'TARGET'))
+        ? (step.position ? `${stringName(step.position)} STR · ${step.position.fret === 0 ? 'OPEN (0)' : `FRET ${step.position.fret}`}` : `${step.itemTitle.toUpperCase()} · ANSWER`)
+        : isPatternStep
+          ? `${step.itemTitle.toUpperCase()} · ${(step.patternIdx ?? 0) + 1}/${step.patternLen}`
+          : (step.position
+            ? (step.position.fret === 0
+              ? `${stringName(step.position)} STR · OPEN (${isHiddenTheory ? 'TRY' : targetOctNote})`
+              : step.position.fret === 12
+                ? `${stringName(step.position)} STR · FRET 12 (${isHiddenTheory ? 'TRY' : targetOctNote})`
+                : (step.kind === 'intro' || hint)
+                  ? `${stringName(step.position)} STR · FRET ${step.position.fret}`
+                  : `${stringName(step.position)} STR · ${isHiddenTheory ? 'RECALL' : targetOctNote}${step.kind ? ` · ${kindLabel[step.kind]}` : ''}`)
+            : 'TARGET'))
       : (previewString >= 0 ? `${stringDisplayName(tuning, previewString)} STRING · READY` : 'ALL STRINGS · READY');
 
   type InstrTone = 'good' | 'bad' | 'neutral';
   type CueItem = { label: string; value: string; tone: 'neutral' | 'good' | 'accent'; long?: boolean };
+  type PatternChipItem = { indexLabel: string; text: string; state: 'pass' | 'fail' | 'active' | 'pending' };
+  const patternChips: PatternChipItem[] | undefined =
+    isRunning && isPatternStep && step?.patternLen
+      ? (() => {
+          const pLen = step.patternLen;
+          const pIdx = step.patternIdx ?? 0;
+          const groupStart = idx - pIdx;
+          if (groupStart < 0 || groupStart + pLen > steps.length) return undefined;
+          return Array.from({ length: pLen }, (_, i) => {
+            const sIdx = groupStart + i;
+            const pStep = steps[sIdx];
+            const outcome = patternResults[sIdx];
+            const showAns = outcome !== undefined || (sIdx === idx && isRes);
+            return {
+              indexLabel: `${i + 1}/${pLen}`,
+              text: showAns ? pStep.answer : (pStep.degree ?? `Note ${i + 1}`),
+              state:
+                outcome === true
+                  ? ('pass' as const)
+                  : outcome === false
+                    ? ('fail' as const)
+                    : sIdx === idx
+                      ? ('active' as const)
+                      : ('pending' as const),
+            };
+          });
+        })()
+      : undefined;
   const sessionPulse = isRunning ? (adaptiveBanner ?? reinforceNote ?? buildSessionPulse(scored)) : null;
   const instr: {
     cap: string;
     primary: string;
     tone: InstrTone;
     cues?: CueItem[];
+    patternChips?: PatternChipItem[];
     detail?: string;
     coach?: LiveCoach;
     pulse?: { text: string; tone: InstrTone } | null;
@@ -990,6 +1047,7 @@ export function Drill() {
           primary,
           tone: result.pass ? 'good' : 'bad',
           coach,
+          patternChips,
           pulse: reinforceNote,
         };
       }
@@ -1017,19 +1075,19 @@ export function Drill() {
         }
         return [
           {
-            label: 'NOTE',
-            value: step.prompt,
+            label: isPatternStep ? 'PATTERN' : 'NOTE',
+            value: isPatternStep ? step.itemTitle : step.prompt,
             tone: 'neutral',
-            long: step.prompt.length > 8,
+            long: (isPatternStep ? step.itemTitle : step.prompt).length > 8,
           },
           {
             label: 'STRING',
-            value: focus >= 0 ? `${stringDisplayName(tuning, focus)} STRING` : 'ANY STRING',
-            tone: focus >= 0 ? 'accent' : 'neutral',
+            value: !isPatternStep && focus >= 0 ? `${stringDisplayName(tuning, focus)} STRING` : 'ANY STRING',
+            tone: !isPatternStep && focus >= 0 ? 'accent' : 'neutral',
           },
           {
-            label: 'POSITION',
-            value: `FRETS 0–${settings.maxFret || 12}`,
+            label: isPatternStep ? 'STEP' : 'POSITION',
+            value: isPatternStep ? `${(step.patternIdx ?? 0) + 1}/${step.patternLen} · ${step.degree ?? ''}` : `FRETS 0–${settings.maxFret || 12}`,
             tone: 'neutral',
           },
         ];
@@ -1041,6 +1099,7 @@ export function Drill() {
           primary: '',
           tone: 'neutral',
           cues,
+          patternChips,
           detail: 'Keep the note ringing steadily…',
         };
       }
@@ -1095,8 +1154,6 @@ export function Drill() {
           pulse: sessionPulse,
         };
       }
-      const drillPrefix = step.reinforced ? 'Missed earlier — nail it now · ' : '';
-      const drillDetail = `${isPrep ? 'Get ready (mic muted) · ' : ''}${drillPrefix}${timed ? `${settings.limitSec}s gate` : 'Untimed'} · ${settings.strictOctave ? 'Exact octave' : 'Any octave'}`;
       return {
         cap: isPrep
           ? (step.reinforced ? 'GET READY · REINFORCE' : 'GET READY · MIC MUTED')
@@ -1104,7 +1161,8 @@ export function Drill() {
         primary: '',
         tone: 'neutral',
         cues,
-        detail: !isPrep && noiseNote ? noiseNote : drillDetail,
+        patternChips,
+        detail: !isPrep && noiseNote ? noiseNote : `${isPrep ? 'Get ready (mic muted) · ' : ''}${step.reinforced ? 'Missed earlier — nail it now · ' : ''}${timed ? `${settings.limitSec}s gate` : 'Untimed'} · ${isPatternStep ? 'Any string · Any octave' : settings.strictOctave ? 'Exact octave' : 'Any octave'}`,
         pulse: sessionPulse,
       };
     }
@@ -1120,9 +1178,10 @@ export function Drill() {
       return { cap: 'SESSION BRIEF', primary: 'Choose a level in CONTROLS', tone: 'neutral' };
     }
     if (!selOpen) {
+      const reqLv = activeLevel.requires ? levels.find((l) => l.id === activeLevel.requires) : null;
       return {
         cap: 'LOCKED LEVEL',
-        primary: 'Pass the previous level to unlock',
+        primary: reqLv ? `Pass "${reqLv.title}" in TRIALS to unlock` : 'Pass the previous Trial to unlock',
         tone: 'bad',
         detail: 'Or open CONTROLS and switch LEVELS to FREE',
       };
@@ -1503,6 +1562,16 @@ export function Drill() {
                           <span className="cue-lbl">{c.label}</span>
                           <span className={`cue-val ${c.long ? 'long' : ''}`}>{c.value}</span>
                         </div>
+                      ))}
+                    </div>
+                  )}
+                  {instr.patternChips && (
+                    <div className="pattern-pills" aria-label="Pattern step progress">
+                      {instr.patternChips.map((chip) => (
+                        <span key={chip.indexLabel} className={`pattern-pill st-${chip.state}`}>
+                          <small>{chip.indexLabel}</small>
+                          <b>{chip.state === 'pass' ? `✓ ${chip.text}` : chip.state === 'fail' ? `✗ ${chip.text}` : chip.text}</b>
+                        </span>
                       ))}
                     </div>
                   )}

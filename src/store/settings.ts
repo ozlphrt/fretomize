@@ -104,7 +104,7 @@ export const useSettings = create<SettingsState>()(
       uiScale: 1,
       strictness: 'normal',
       lastTab: 'drill',
-      lastGroup: 'learn',
+      lastGroup: 'lessons',
       selectedLevelId: '',
       freeMode: false,
       rackOpen: false,
@@ -268,9 +268,21 @@ export const useSettings = create<SettingsState>()(
           const legacy = userProgress[activeUserId] ?? p.progress;
           if (legacy) tuningProgress[key] = legacy;
         }
+        const rawGroup = p.lastGroup;
+        const normalizedGroup =
+          rawGroup === 'learn'
+            ? 'lessons'
+            : rawGroup === 'theory'
+              ? 'trials'
+              : rawGroup === 'practice'
+                ? 'clinic'
+                : rawGroup === 'lessons' || rawGroup === 'trials' || rawGroup === 'clinic'
+                  ? rawGroup
+                  : 'lessons';
         return {
           ...current,
           ...p,
+          lastGroup: normalizedGroup,
           theme: p.theme === 'light' ? 'light' : 'dark',
           speakNotes: p.soundKit === undefined ? true : (p.speakNotes ?? current.speakNotes),
           users,

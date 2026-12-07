@@ -9514,3 +9514,66 @@ button.top-lvl-screen {
   font-size: .68rem;
   color: #ff7b6a;
 }
+
+
+/* ---------- Curriculum stage dividers & pattern step progress strip ---------- */
+.lvl-dd-stage {
+  font-family: var(--rounded);
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: rgba(255, 190, 110, .82);
+  padding: .42rem .45rem .18rem;
+  border-bottom: 1px dashed rgba(255, 166, 58, .22);
+  margin-top: .22rem;
+}
+
+.lvl-dd-stage:first-child {
+  margin-top: 0;
+}
+
+.pattern-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+  align-items: center;
+  margin-top: .1rem;
+}
+
+.pattern-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .26rem;
+  font-family: var(--mono);
+  font-size: .66rem;
+  padding: .16rem .46rem;
+  border-radius: .26rem;
+  border: 1px solid #353844;
+  background: rgba(14, 15, 20, .72);
+  color: #9ba3b4;
+}
+
+.pattern-pill small {
+  font-size: .58rem;
+  opacity: .72;
+}
+
+.pattern-pill.st-active {
+  color: #ffd085;
+  border-color: #ffa63a;
+  background: rgba(138, 72, 10, .42);
+  box-shadow: 0 0 .45rem rgba(255, 166, 58, .28);
+}
+
+.pattern-pill.st-pass {
+  color: #6dff9e;
+  border-color: rgba(61, 255, 138, .44);
+  background: rgba(20, 96, 48, .38);
+}
+
+.pattern-pill.st-fail {
+  color: #ff8575;
+  border-color: rgba(255, 90, 68, .44);
+  background: rgba(120, 28, 18, .38);
+}

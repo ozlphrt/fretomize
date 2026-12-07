@@ -87,6 +87,43 @@ describe('formatSpokenCue', () => {
         isLesson: false,
       }),
     ).toBe('Note A, root');
+
+    // Pattern step 1 speaks full chord/pattern without spoiling string
+    expect(
+      formatSpokenCue({
+        answer: 'C',
+        prompt: 'C major triad: Root (1/3)',
+        degree: 'Root',
+        patternIdx: 0,
+        patternLen: 3,
+        focusStringLabel: 'E',
+        isLesson: false,
+      }),
+    ).toBe('C major triad, root');
+
+    // Pattern continuation steps 2/3 & 3/3 speak only concise degree cue
+    expect(
+      formatSpokenCue({
+        answer: 'E',
+        prompt: 'C major triad: Major 3rd (2/3)',
+        degree: 'Major 3rd',
+        patternIdx: 1,
+        patternLen: 3,
+        focusStringLabel: 'E',
+        isLesson: false,
+      }),
+    ).toBe('Major 3rd');
+
+    expect(
+      formatSpokenCue({
+        answer: 'Bb',
+        prompt: 'C minor 7th: ♭7th (4/4)',
+        degree: '♭7th',
+        patternIdx: 3,
+        patternLen: 4,
+        isLesson: false,
+      }),
+    ).toBe('flat 7th');
   });
 });
 

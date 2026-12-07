@@ -24,7 +24,7 @@ function getAudio(): { ctx: AudioContext; bus: GainNode } | null {
       dryBus = null;
       noiseBuf = null;
     }
-    if (sharedCtx.state === 'suspended') void sharedCtx.resume();
+    if (sharedCtx.state === 'suspended') void sharedCtx.resume().catch(() => {});
     if (busCtx !== sharedCtx || !dryBus) {
       const ctx = sharedCtx;
       const comp = ctx.createDynamicsCompressor();
@@ -294,81 +294,94 @@ function playVoice(
   tine.stop(when + 0.07);
 }
 
+/** Invoke Web Audio playback safely, resuming a suspended AudioContext before scheduling. */
+function withAudio(fn: (ctx: AudioContext, bus: GainNode) => void): void {
+  const au = getAudio();
+  if (!au) return;
+  if (au.ctx.state === 'suspended') {
+    void au.ctx.resume().then(() => {
+      if (au.ctx.state === 'running') fn(au.ctx, au.bus);
+    }).catch(() => {});
+    return;
+  }
+  fn(au.ctx, au.bus);
+}
+
 /** Play a warm plucked reference bass/guitar string during mic-muted intro prep. */
 export function playReferenceNote(
   midi: number,
   opts?: { isGuitar?: boolean; a4?: number; volume?: number },
 ): void {
-  const au = getAudio();
-  if (!au) return;
-  const a4 = opts?.a4 ?? 440;
-  const vol = opts?.volume ?? 0.28;
-  const freq = a4 * 2 ** ((midi - 69) / 12);
-  playVoice(au.ctx, au.bus, freq, au.ctx.currentTime + 0.01, opts?.isGuitar ? 0.42 : 0.48, vol, opts?.isGuitar ? 'guitar' : 'bass');
+  withAudio((ctx, bus) => {
+    const a4 = opts?.a4 ?? 440;
+    const vol = opts?.volume ?? 0.28;
+    const freq = a4 * 2 ** ((midi - 69) / 12);
+    playVoice(ctx, bus, freq, ctx.currentTime + 0.01, opts?.isGuitar ? 0.42 : 0.48, vol, opts?.isGuitar ? 'guitar' : 'bass');
+  });
 }
 
 /** Musical chord/groove confirmation on passing a note step. */
 export function playHit(perfect: boolean, kit: SoundKit = 'studio'): void {
-  const au = getAudio();
-  if (!au) return;
-  const t = au.ctx.currentTime + 0.008;
+  withAudio((ctx, bus) => {
+    const t = ctx.currentTime + 0.008;
 
-  if (kit === 'bass') {
-    const notes = perfect ? [82.41, 123.47, 164.81, 207.65] : [82.41, 123.47, 164.81]; // E2-B2-E3-(G#3)
-    notes.forEach((f, i) => playVoice(au.ctx, au.bus, f, t + i * 0.048, 0.26, 0.19, kit));
-    return;
-  }
-  if (kit === 'guitar') {
-    const notes = perfect ? [196.0, 246.94, 293.66, 369.99, 440.0] : [196.0, 246.94, 293.66, 369.99]; // Gmaj9 / Gmaj7
-    notes.forEach((f, i) => playVoice(au.ctx, au.bus, f, t + i * 0.026, 0.38, 0.11, kit));
-    return;
-  }
-  // Cmaj7 / Cmaj9 lush rolled voicing
-  const notes = perfect ? [261.63, 329.63, 392.0, 493.88, 587.33] : [261.63, 329.63, 392.0, 493.88];
-  notes.forEach((f, i) => playVoice(au.ctx, au.bus, f, t + i * 0.032, 0.36, 0.1, kit));
+    if (kit === 'bass') {
+      const notes = perfect ? [82.41, 123.47, 164.81, 207.65] : [82.41, 123.47, 164.81]; // E2-B2-E3-(G#3)
+      notes.forEach((f, i) => playVoice(ctx, bus, f, t + i * 0.048, 0.26, 0.23, kit));
+      return;
+    }
+    if (kit === 'guitar') {
+      const notes = perfect ? [196.0, 246.94, 293.66, 369.99, 440.0] : [196.0, 246.94, 293.66, 369.99]; // Gmaj9 / Gmaj7
+      notes.forEach((f, i) => playVoice(ctx, bus, f, t + i * 0.026, 0.38, 0.16, kit));
+      return;
+    }
+    // Cmaj7 / Cmaj9 lush rolled voicing
+    const notes = perfect ? [261.63, 329.63, 392.0, 493.88, 587.33] : [261.63, 329.63, 392.0, 493.88];
+    notes.forEach((f, i) => playVoice(ctx, bus, f, t + i * 0.032, 0.36, 0.15, kit));
+  });
 }
 
-/** Soft, non-harsh muted acoustic damping cue on an off-target or missed step. */
+/** Distinct descending two-tone damped thud on an off-target or missed step. */
 export function playMiss(kit: SoundKit = 'studio'): void {
-  const au = getAudio();
-  if (!au) return;
-  const t = au.ctx.currentTime + 0.008;
-  const f1 = kit === 'bass' ? 110.0 : 220.0;
-  const f2 = kit === 'bass' ? 98.0 : 196.0;
-  playVoice(au.ctx, au.bus, f1, t, 0.14, 0.11, kit);
-  playVoice(au.ctx, au.bus, f2, t + 0.075, 0.19, 0.1, kit);
+  withAudio((ctx, bus) => {
+    const t = ctx.currentTime + 0.008;
+    const f1 = kit === 'bass' ? 110.0 : 220.0;
+    const f2 = kit === 'bass' ? 82.41 : 164.81;
+    playVoice(ctx, bus, f1, t, 0.16, 0.16, kit);
+    playVoice(ctx, bus, f2, t + 0.078, 0.21, 0.16, kit);
+  });
 }
 
 /** Musical chime signaling adaptive metronome promotion ('groove') or calm step-back ('focus'). */
 export function playStageChange(stage: 'groove' | 'focus', kit: SoundKit = 'studio'): void {
-  const au = getAudio();
-  if (!au) return;
-  const t = au.ctx.currentTime + 0.01;
-  const scale = kit === 'bass' ? 0.5 : 1;
-  if (stage === 'groove') {
-    [261.63, 329.63, 392.0, 523.25].forEach((f, i) => {
-      playVoice(au.ctx, au.bus, f * scale, t + i * 0.055, i === 3 ? 0.42 : 0.24, 0.12, kit);
-    });
-  } else {
-    [392.0, 261.63].forEach((f, i) => {
-      playVoice(au.ctx, au.bus, f * scale, t + i * 0.095, 0.34, 0.11, kit);
-    });
-  }
+  withAudio((ctx, bus) => {
+    const t = ctx.currentTime + 0.01;
+    const scale = kit === 'bass' ? 0.5 : 1;
+    if (stage === 'groove') {
+      [261.63, 329.63, 392.0, 523.25].forEach((f, i) => {
+        playVoice(ctx, bus, f * scale, t + i * 0.055, i === 3 ? 0.42 : 0.24, 0.14, kit);
+      });
+    } else {
+      [392.0, 261.63].forEach((f, i) => {
+        playVoice(ctx, bus, f * scale, t + i * 0.095, 0.34, 0.13, kit);
+      });
+    }
+  });
 }
 
 /** End-of-lesson resolution arpeggio or gentle resolving cadence. */
 export function playLevelComplete(passed: boolean, kit: SoundKit = 'studio'): void {
-  const au = getAudio();
-  if (!au) return;
-  const t = au.ctx.currentTime + 0.01;
-  const scale = kit === 'bass' ? 0.5 : 1;
-  if (passed) {
-    [261.63, 329.63, 392.0, 493.88, 587.33, 783.99].forEach((f, i) => {
-      playVoice(au.ctx, au.bus, f * scale, t + i * 0.068, i >= 4 ? 0.52 : 0.32, 0.11, kit);
-    });
-  } else {
-    // Gentle IV -> I cadence
-    [174.61, 220.0, 261.63].forEach((f) => playVoice(au.ctx, au.bus, f * scale, t, 0.28, 0.08, kit));
-    [130.81, 196.0, 261.63].forEach((f) => playVoice(au.ctx, au.bus, f * scale, t + 0.18, 0.42, 0.09, kit));
-  }
+  withAudio((ctx, bus) => {
+    const t = ctx.currentTime + 0.01;
+    const scale = kit === 'bass' ? 0.5 : 1;
+    if (passed) {
+      [261.63, 329.63, 392.0, 493.88, 587.33, 783.99].forEach((f, i) => {
+        playVoice(ctx, bus, f * scale, t + i * 0.068, i >= 4 ? 0.52 : 0.32, 0.13, kit);
+      });
+    } else {
+      // Gentle IV -> I cadence
+      [174.61, 220.0, 261.63].forEach((f) => playVoice(ctx, bus, f * scale, t, 0.28, 0.1, kit));
+      [130.81, 196.0, 261.63].forEach((f) => playVoice(ctx, bus, f * scale, t + 0.18, 0.42, 0.11, kit));
+    }
+  });
 }

@@ -105,15 +105,15 @@ export function Progress({ onOpenPlayer }: { onOpenPlayer?: () => void } = {}) {
 
   function launchWeakestDrill() {
     setSelectedPos(null);
-    settings.set({ lastGroup: 'practice', selectedLevelId: 'focus' });
+    settings.set({ lastGroup: 'clinic', selectedLevelId: 'focus' });
     onOpenPlayer?.();
   }
 
   function launchWholeNeckDrill(midi: number) {
     setSelectedPos(null);
     settings.set({
-      lastGroup: 'practice',
-      selectedLevelId: isNatural(midi) ? 'every-pos-nat' : 'every-pos-all',
+      lastGroup: 'trials',
+      selectedLevelId: isNatural(midi) ? 'every-pos-natural' : 'every-pos-all',
     });
     onOpenPlayer?.();
   }
@@ -165,7 +165,7 @@ export function Progress({ onOpenPlayer }: { onOpenPlayer?: () => void } = {}) {
   // Practice days & streak
   const dayKeys = [...new Set(attempts.map((a) => new Date(a.ts).toISOString().slice(0, 10)))].sort();
   const activeDays = dayKeys.length;
-  const learnLevels = getLevels(tuning.strings.length).filter((l) => l.group === 'learn');
+  const learnLevels = getLevels(tuning.strings.length).filter((l) => l.group === 'lessons');
   const passedLessons = learnLevels.filter((l) => settings.progress[l.id]?.passed).length;
 
   // Zone breakdown (Frets 0-4, 5-8, 9-12) & Naturals vs Accidentals
@@ -205,7 +205,7 @@ export function Progress({ onOpenPlayer }: { onOpenPlayer?: () => void } = {}) {
   if (totalAttempts === 0) {
     insights.push({
       tag: 'START',
-      text: `Fresh profile "${activeUser?.name}" — play any Learn or Practice drill to unlock neck diagnostics.`,
+      text: `Fresh profile "${activeUser?.name}" — play any Lesson or Trial to unlock neck diagnostics.`,
       tone: 'neutral',
     });
   } else {

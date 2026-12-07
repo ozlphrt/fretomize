@@ -6,6 +6,9 @@ export interface SpokenCueOptions {
   isIntro?: boolean;
   isLesson?: boolean;
   focusStringLabel?: string;
+  patternIdx?: number;
+  patternLen?: number;
+  degree?: string;
 }
 
 export interface VoiceOption {
@@ -47,25 +50,44 @@ export function spellString(label: string): string {
   return spellNote(trimmed);
 }
 
+function expandDegreeForSpeech(deg: string): string {
+  return deg
+    .trim()
+    .replace(/♭/g, 'flat ')
+    .replace(/\bMaj\b/gi, 'major')
+    .replace(/\bMin\b/gi, 'minor')
+    .replace(/\bNat\b/gi, 'natural')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function expandPromptForSpeech(prompt: string): string {
   let out = prompt.trim();
   out = out.replace(/:\s*note\s+(\d+)\/\d+/gi, ', note $1');
+  out = out.replace(/:\s*Root\s*\(\d+\/\d+\)/gi, ', root');
+  out = out.replace(/:\s*([^()]+?)\s*\(\d+\/\d+\)/gi, (_m, deg: string) => `, ${expandDegreeForSpeech(deg)}`);
   out = out.replace(/\s*\(root\)/gi, ', root');
+  out = out.replace(/♭/g, 'flat ');
   out = out.replace(/\b([A-Ga-g])(#|b|♭)(?![a-z])/g, (_m, letter: string, acc: string) =>
     `${letter.toUpperCase()} ${acc === '#' ? 'sharp' : 'flat'}`,
   );
   out = out.replace(/\bof A\b/g, 'of note A');
   out = out.replace(/^A(?=,|\s+(?:major|minor|dim|aug|flat|sharp|suspended|dominant))/i, 'Note A');
-  return out;
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 /** Format the short spoken cue for a drill step without spoiling hidden frets or theory answers. */
 export function formatSpokenCue(opts: SpokenCueOptions): string {
-  const { answer, prompt, stringLabel, fret, isIntro, isLesson, focusStringLabel } = opts;
+  const { answer, prompt, stringLabel, fret, isIntro, isLesson, focusStringLabel, patternIdx, patternLen, degree } = opts;
+
+  if (!isLesson && patternLen && patternLen > 1 && (patternIdx ?? 0) > 0) {
+    if (degree?.trim()) return expandDegreeForSpeech(degree);
+    return `Note ${(patternIdx ?? 0) + 1}`;
+  }
 
   if (!isLesson && prompt && prompt.trim() !== answer.trim()) {
     const base = expandPromptForSpeech(prompt);
-    const str = stringLabel ?? focusStringLabel;
+    const str = patternLen && patternLen > 1 ? undefined : (stringLabel ?? focusStringLabel);
     return str ? `${base}, ${spellString(str)} string` : base;
   }
 

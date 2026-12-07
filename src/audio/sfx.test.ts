@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   playHit,
   playLevelComplete,
@@ -24,6 +24,51 @@ describe('sfx sound pack', () => {
       expect(() => playStageChange('focus', kit.id)).not.toThrow();
       expect(() => playLevelComplete(true, kit.id)).not.toThrow();
       expect(() => playLevelComplete(false, kit.id)).not.toThrow();
+    }
+  });
+
+  it('resumes a suspended AudioContext before scheduling hit/miss chimes', async () => {
+    let startedOscs = 0;
+    const mkParam = () => ({
+      value: 0,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+    });
+    const mkNode = () => ({ connect() { return this; }, disconnect() {} });
+    class FakeAudioContext {
+      state: AudioContextState = 'suspended';
+      sampleRate = 44100;
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn(async () => { this.state = 'running'; });
+      createDynamicsCompressor = () => ({ ...mkNode(), threshold: mkParam(), knee: mkParam(), ratio: mkParam(), attack: mkParam(), release: mkParam() });
+      createGain = () => ({ ...mkNode(), gain: mkParam() });
+      createBuffer = (_c: number, len: number) => ({ getChannelData: () => new Float32Array(len) });
+      createConvolver = () => ({ ...mkNode(), buffer: null });
+      createBufferSource = () => ({ ...mkNode(), buffer: null, start: () => {}, stop: () => {} });
+      createBiquadFilter = () => ({ ...mkNode(), type: 'lowpass', frequency: mkParam(), Q: mkParam(), gain: mkParam() });
+      createOscillator = () => ({
+        ...mkNode(),
+        type: 'sine',
+        frequency: mkParam(),
+        detune: mkParam(),
+        start: () => { startedOscs++; },
+        stop: () => {},
+      });
+    }
+    const prevWin = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      value: { AudioContext: FakeAudioContext },
+      configurable: true,
+    });
+    try {
+      playHit(false, 'studio');
+      playMiss('studio');
+      await new Promise((r) => setTimeout(r, 15));
+      expect(startedOscs).toBeGreaterThanOrEqual(4);
+    } finally {
+      Object.defineProperty(globalThis, 'window', { value: prevWin, configurable: true });
     }
   });
 });

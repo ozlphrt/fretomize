@@ -4,16 +4,16 @@ import { getTuning, stringDisplayName } from '../music/fretboard';
 import { useSettings } from '../store/settings';
 
 const GROUPS: { id: NonNullable<Level['group']>; short: string }[] = [
-  { id: 'learn', short: 'LEARN' },
-  { id: 'practice', short: 'PRACTICE' },
-  { id: 'theory', short: 'THEORY' },
+  { id: 'lessons', short: 'LESSONS' },
+  { id: 'trials', short: 'TRIALS' },
+  { id: 'clinic', short: 'CLINIC' },
 ];
 
 export function TopLevelBar() {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
   const levels = getLevels(tuning.strings.length);
-  const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'learn');
+  const group = ((settings.lastGroup as NonNullable<Level['group']>) || 'lessons');
   const free = settings.freeMode;
   const list = levels.filter((l) => l.group === group);
   const [openMenu, setOpenMenu] = useState(false);
@@ -111,24 +111,27 @@ export function TopLevelBar() {
                 const p = settings.progress[lv.id];
                 const sn = lv.stringIdx !== undefined && lv.stringIdx < tuning.strings.length ? stringDisplayName(tuning, lv.stringIdx) : undefined;
                 const isSel = lv.id === cur?.id;
+                const showStage = lv.stage && (i === 0 || list[i - 1]?.stage !== lv.stage);
                 return (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isSel}
-                    key={lv.id}
-                    className={`lvl-dd-item ${isSel ? 'sel' : ''} ${lvOpen ? '' : 'locked'}`}
-                    onClick={() => choose(lv)}
-                  >
-                    <span className="dd-num">{String(i + 1).padStart(2, '0')}</span>
-                    <span className="dd-body">
-                      <b>{lvOpen ? '' : '🔒 '}{lv.title}{sn ? ` (${sn})` : ''}</b>
-                      {lv.desc && <small>{lv.desc}</small>}
-                    </span>
-                    <span className={`dd-stat ${p?.passed ? 'ok' : ''}`}>
-                      {p ? `${Math.round(p.best * 100)}%${p.passed ? ' ✓' : ''}` : (lvOpen ? 'NEW' : 'LOCKED')}
-                    </span>
-                  </button>
+                  <div key={lv.id}>
+                    {showStage && <div className="lvl-dd-stage">{lv.stage}</div>}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isSel}
+                      className={`lvl-dd-item ${isSel ? 'sel' : ''} ${lvOpen ? '' : 'locked'}`}
+                      onClick={() => choose(lv)}
+                    >
+                      <span className="dd-num">{String(i + 1).padStart(2, '0')}</span>
+                      <span className="dd-body">
+                        <b>{lvOpen ? '' : '🔒 '}{lv.title}{sn ? ` (${sn})` : ''}</b>
+                        {lv.desc && <small>{lv.desc}</small>}
+                      </span>
+                      <span className={`dd-stat ${p?.passed ? 'ok' : ''}`}>
+                        {p ? `${Math.round(p.best * 100)}%${p.passed ? ' ✓' : ''}` : (lvOpen ? 'NEW' : 'LOCKED')}
+                      </span>
+                    </button>
+                  </div>
                 );
               })}
             </div>

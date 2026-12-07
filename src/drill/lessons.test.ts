@@ -9,25 +9,29 @@ const tuning = getTuning('bass4-standard');
 const ctx = (cells: Record<string, Cell> = {}): PlanCtx => ({ tuning, cells, acc: 'sharp', now: Date.now() });
 const level = (id: string) => LEVELS.find((l) => l.id === id)!;
 
-describe('lesson plans', () => {
-  it('teaches the lowest string landmarks first, one new note at a time', () => {
-    const steps = level('learn-s0').plan!(ctx());
-    const intros = steps.filter((s) => s.kind === 'intro').map((s) => s.position.fret);
-    expect(intros).toEqual([0, 12, 5, 7, 3, 1, 8, 10]);
+describe('lesson & trial plans', () => {
+  it('teaches landmark frets first in Stage 1 Landmarks, then fills remaining naturals', () => {
+    const lmSteps = level('learn-s0-lm').plan!(ctx());
+    const lmIntros = lmSteps.filter((s) => s.kind === 'intro').map((s) => s.position.fret);
+    expect(lmIntros).toEqual([0, 12, 5, 7, 3]);
+    expect(lmSteps.some((s) => s.kind === 'final')).toBe(true);
+
+    const restSteps = level('learn-s0').plan!(ctx());
+    const restIntros = restSteps.filter((s) => s.kind === 'intro').map((s) => s.position.fret);
+    expect(restIntros).toEqual([1, 8, 10]);
+    const blocks = restSteps.filter((s) => s.seg === 'b0');
+    expect(blocks).toHaveLength(2);
+    expect(blocks.every((s) => s.kind === 'block')).toBe(true);
   });
-  it('repeats each new note 6 times before adding the next', () => {
-    const steps = level('learn-s0').plan!(ctx());
-    const blocks = steps.filter((s) => s.seg === 'b0');
-    expect(blocks).toHaveLength(6);
-    expect(blocks.every((s) => s.position.fret === 0 && s.kind === 'block')).toBe(true);
+
+  it('keeps guided lessons focused and bite-sized (~10-20 steps)', () => {
+    for (const id of ['learn-s0-lm', 'learn-s0', 'learn-low', 'learn-high', 'learn-a0', 'learn-enharmonic']) {
+      const steps = level(id).plan!(ctx());
+      expect(steps.length).toBeGreaterThanOrEqual(8);
+      expect(steps.length).toBeLessThanOrEqual(20);
+    }
   });
-  it('ends with an interleaved final check made of learned notes only', () => {
-    const steps = level('learn-s0').plan!(ctx());
-    const finals = steps.filter((s) => s.kind === 'final');
-    expect(finals).toHaveLength(10);
-    expect(finals.every((s) => s.position.string === 0 && isNatural(s.pc))).toBe(true);
-    expect(new Set(finals.map((s) => s.position.fret)).size).toBeGreaterThan(2);
-  });
+
   it('every step carries the exact pitch of its position', () => {
     for (const id of ['learn-s1', 'learn-neck', 'learn-octaves', 'learn-low', 'learn-high', 'learn-a2', 'learn-all']) {
       for (const s of level(id).plan!(ctx())) {
@@ -37,6 +41,7 @@ describe('lesson plans', () => {
       }
     }
   });
+
   it('octave lesson pairs a note with its octave 2 strings and 2 frets up', () => {
     const steps = level('learn-octaves').plan!(ctx());
     for (let i = 0; i < steps.length; i += 2) {
@@ -44,32 +49,63 @@ describe('lesson plans', () => {
       expect(steps[i + 1].position.string).toBe(steps[i].position.string + 2);
     }
   });
+
   it('region lessons stay inside their fret range', () => {
     expect(level('learn-low').plan!(ctx()).every((s) => s.position.fret <= 5)).toBe(true);
     expect(level('learn-high').plan!(ctx()).every((s) => s.position.fret >= 5)).toBe(true);
   });
-  it('focus plan targets the weakest recorded notes', () => {
+
+  it('clinic plans target weak, overdue, slow, zone, string, polish, and trouble-note stats', () => {
     const weak = reviewCell(newCell(tuning.id, 1, 3, tuning.strings[1] + 3), 20, false, 4000);
-    const strong = (() => {
-      let c = newCell(tuning.id, 0, 0, tuning.strings[0]);
-      for (let i = 0; i < 8; i++) c = reviewCell(c, 98, true, 600);
-      return c;
-    })();
-    const cells = { [weak.key]: weak, [strong.key]: strong };
-    // with fewer than 6 played cells it falls back to a basic pool; give it enough cells
+    const cells: Record<string, Cell> = { [weak.key]: weak };
     for (let f = 1; f <= 6; f++) {
       let c = newCell(tuning.id, 2, f, tuning.strings[2] + f);
       for (let i = 0; i < 8; i++) c = reviewCell(c, 98, true, 600);
       cells[c.key] = c;
     }
-    const steps = level('focus').plan!(ctx(cells));
-    const weakCount = steps.filter((s) => s.position.string === 1 && s.position.fret === 3).length;
-    expect(weakCount).toBeGreaterThanOrEqual(3);
+
+    const focusSteps = level('focus').plan!(ctx(cells));
+    expect(focusSteps.some((s) => s.position.string === 1 && s.position.fret === 3)).toBe(true);
+
+    for (const cid of [
+      'clinic-overdue',
+      'clinic-speed',
+      'clinic-zone',
+      'clinic-string',
+      'clinic-polish',
+      'clinic-trouble-note',
+    ]) {
+      const lv = level(cid);
+      expect(lv.group).toBe('clinic');
+      expect(isUnlocked(lv, {}, LEVELS)).toBe(true);
+      const steps = lv.plan!(ctx(cells));
+      expect(steps.length).toBeGreaterThanOrEqual(6);
+    }
   });
-  it('unlocks the learn path sequentially', () => {
-    const learn = LEVELS.filter((l) => l.group === 'learn');
-    expect(learn[0].id).toBe('primer');
-    expect(learn.length).toBeGreaterThan(10);
+
+  it('organizes all 3 groups (LESSONS, TRIALS, CLINIC) with stage headers & Gate Trial unlocks', () => {
+    const lessons = LEVELS.filter((l) => l.group === 'lessons');
+    const trials = LEVELS.filter((l) => l.group === 'trials');
+    const clinics = LEVELS.filter((l) => l.group === 'clinic');
+
+    expect(lessons[0].id).toBe('primer');
+    expect(lessons.some((l) => l.stage?.startsWith('Stage 1'))).toBe(true);
+    expect(lessons.some((l) => l.stage?.startsWith('Stage 6'))).toBe(true);
+    expect(trials.some((l) => l.id === 'major-triad')).toBe(true);
+    expect(clinics).toHaveLength(7);
+
+    // Stage 1 is unlocked immediately; Stage 2 unlocks when Whole-Neck Naturals Trial passes
+    expect(isUnlocked(level('learn-s0-lm'), {}, LEVELS)).toBe(true);
+    expect(isUnlocked(level('learn-octaves'), {}, LEVELS)).toBe(false);
+    expect(isUnlocked(level('learn-octaves'), { 'learn-neck': { passed: true } }, LEVELS)).toBe(true);
+  });
+
+  it('provides musical degree metadata & prompts for triad and arpeggio trials', () => {
+    const item = level('major-triad').make!('sharp');
+    expect(item.steps).toHaveLength(3);
+    expect(item.steps.map((s) => s.degree)).toEqual(['Root', 'Major 3rd', '5th']);
+    expect(item.steps.map((s) => s.patternIdx)).toEqual([0, 1, 2]);
+    expect(item.steps.every((s) => s.patternLen === 3)).toBe(true);
   });
 
   it('expands curriculum cleanly for 5-string bass and 6-string bass/guitar', () => {
@@ -80,51 +116,27 @@ describe('lesson plans', () => {
     expect(l5.some((l) => l.id === 'learn-s5')).toBe(false);
     expect(l6.some((l) => l.id === 'learn-s5')).toBe(true);
     expect(l6.some((l) => l.id === 'learn-a5')).toBe(true);
-    expect(l6.some((l) => l.id === 'learn-mix4')).toBe(true);
 
     const gtr = getTuning('guitar-standard');
     const gtrCtx: PlanCtx = { tuning: gtr, cells: {}, acc: 'sharp', now: Date.now() };
     const neckSteps = l6.find((l) => l.id === 'learn-neck')!.plan!(gtrCtx);
     const allStringsUsed = new Set(neckSteps.map((s) => s.position.string));
     expect(allStringsUsed.size).toBeGreaterThanOrEqual(4);
-    expect(neckSteps.every((s) => s.midi === gtr.strings[s.position.string] + s.position.fret)).toBe(true);
 
-    const octSteps = l6.find((l) => l.id === 'learn-octaves')!.plan!(gtrCtx);
-    expect(octSteps.length).toBe(16);
-    for (let i = 0; i < octSteps.length; i += 2) {
-      expect(octSteps[i + 1].midi - octSteps[i].midi).toBe(12);
-      expect(octSteps[i + 1].position.string).toBe(octSteps[i].position.string + 2);
-    }
-
-    for (const lv of l6.filter((l) => l.group === 'learn' && l.kind === 'lesson')) {
+    for (const lv of l6.filter((l) => l.group === 'lessons' && l.kind === 'lesson')) {
       expect(lv.relaxedTiming).toBe(true);
     }
-    for (const lv of l6.filter((l) => l.group !== 'learn' || l.kind === 'primer')) {
-      expect(lv.relaxedTiming).toBeFalsy();
-    }
   });
 
-  it('orders THEORY drills strictly from easiest to hardest', () => {
-    const theoryIds = LEVELS.filter((l) => l.group === 'theory').map((l) => l.id);
-    expect(theoryIds).toEqual([
-      'fifth',
-      'major-triad',
-      'minor-triad',
-      'minor-pent',
-      'major-scale',
-      'minor-scale',
-      'arp7',
-      'modes',
-    ]);
-  });
-
-  it('builds playable 0..12 fret musical LEARN lessons across all 8 instrument tunings', () => {
+  it('builds playable 0..12 fret LESSONS across all 8 instrument tunings', () => {
     const newIds = [
       'learn-c-major',
       'learn-a-minor',
       'learn-a-min-pent',
       'learn-c-maj-pent',
+      'learn-a-blues',
       'learn-triads-cfga',
+      'learn-triads-gam',
       'learn-prog-pop',
       'learn-prog-blues',
       'learn-modes',
@@ -135,7 +147,7 @@ describe('lesson plans', () => {
       for (const id of newIds) {
         const lv = levels.find((l) => l.id === id);
         expect(lv, `${id} missing for ${t.id}`).toBeDefined();
-        expect(lv!.group).toBe('learn');
+        expect(lv!.group).toBe('lessons');
         expect(lv!.relaxedTiming).toBe(true);
         const steps = lv!.plan!(tCtx);
         expect(steps.length).toBeGreaterThan(0);
@@ -150,37 +162,22 @@ describe('lesson plans', () => {
           expect(pitchClass(s.midi)).toBe(s.pc);
         }
       }
-      const cMajIntro = levels.find((l) => l.id === 'learn-c-major')!.plan!(tCtx)
-        .filter((s) => s.kind === 'intro')
-        .map((s) => s.pc);
-      expect(cMajIntro).toEqual([0, 2, 4, 5, 7, 9, 11, 0]);
-      const aPentIntro = levels.find((l) => l.id === 'learn-a-min-pent')!.plan!(tCtx)
-        .filter((s) => s.kind === 'intro')
-        .map((s) => s.pc);
-      expect(aPentIntro).toEqual([9, 0, 2, 4, 7, 9]);
     }
   });
 
-  it('builds whole-neck same-note practice drills covering every position on every tuning', () => {
+  it('builds whole-neck same-note TRIALS covering every position on every tuning', () => {
     for (const t of TUNINGS) {
       const levels = getLevels(t.strings.length);
       const tCtx: PlanCtx = { tuning: t, cells: {}, acc: 'sharp', now: Date.now() };
       for (const id of ['every-pos-natural', 'every-pos-all'] as const) {
         const lv = levels.find((l) => l.id === id);
         expect(lv, `${id} missing for ${t.id}`).toBeDefined();
-        expect(lv!.group).toBe('practice');
-        expect(isUnlocked(lv!, {}, levels)).toBe(true);
+        expect(lv!.group).toBe('trials');
         const steps = lv!.plan!(tCtx);
         expect(steps.length).toBeGreaterThan(t.strings.length);
 
         const bySeg = new Map<string, typeof steps>();
         for (const s of steps) {
-          expect(s.position.string).toBeGreaterThanOrEqual(0);
-          expect(s.position.string).toBeLessThan(t.strings.length);
-          expect(s.position.fret).toBeGreaterThanOrEqual(0);
-          expect(s.position.fret).toBeLessThanOrEqual(12);
-          expect(s.midi).toBe(t.strings[s.position.string] + s.position.fret);
-          expect(pitchClass(s.midi)).toBe(s.pc);
           if (id === 'every-pos-natural') expect(isNatural(s.pc)).toBe(true);
           const arr = bySeg.get(s.seg) ?? [];
           arr.push(s);

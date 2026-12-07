@@ -1444,3 +1444,35 @@ html[data-theme="light"] .jam-mix-val {
 html[data-theme="light"] .jam-vol-ctrl input[type="range"] {
   accent-color: #cf6708;
 }
+
+
+/* ---------- Curriculum stage dividers & pattern step progress strip (Light Theme) ---------- */
+html[data-theme="light"] .lvl-dd-stage {
+  color: #7c3b00;
+  border-bottom-color: rgba(140, 82, 20, .24);
+}
+
+html[data-theme="light"] .pattern-pill {
+  background: #e9e4da;
+  border-color: #b5ae9f;
+  color: #4c515b;
+}
+
+html[data-theme="light"] .pattern-pill.st-active {
+  color: #7d3600;
+  border-color: #c26a0a;
+  background: #f5e2c2;
+  box-shadow: 0 0 .4rem rgba(210, 114, 14, .22);
+}
+
+html[data-theme="light"] .pattern-pill.st-pass {
+  color: #085c2d;
+  border-color: #4aa36c;
+  background: #d3ecd9;
+}
+
+html[data-theme="light"] .pattern-pill.st-fail {
+  color: #9c1a10;
+  border-color: #d47a70;
+  background: #f2dcd9;
+}

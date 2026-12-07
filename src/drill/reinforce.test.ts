@@ -117,5 +117,7 @@ describe('spaced in-session mistake reinforcement', () => {
     const dIdx = steps.findIndex((s) => s.itemTitle === 'D triad' && s.first);
     expect(steps[dIdx + 1].prompt).toBe('F#');
     expect(steps[dIdx + 2].prompt).toBe('A');
+    const rev = steps.find((s) => s.reinforced);
+    expect(rev?.kind).toBeUndefined();
   });
 });

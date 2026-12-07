@@ -1,6 +1,24 @@
 import { buildPcs, CHORDS, SCALES } from '../music/theory';
 import { FLAT_NAMES, SHARP_NAMES, type Accidental } from '../music/notes';
-import { everyPositionPlan, focusPlan, makeLearnLevels, type PlanCtx, type PlanStep } from './lessons';
+import {
+  accLowTrialPlan,
+  everyPositionPlan,
+  focusPlan,
+  makeLearnLevels,
+  mixPlan,
+  overdueClinicPlan,
+  polishClinicPlan,
+  regionsTrialPlan,
+  speedClinicPlan,
+  stringsMixTrialPlan,
+  troubleNoteSweepPlan,
+  weakStringClinicPlan,
+  weakZoneClinicPlan,
+  type PlanCtx,
+  type PlanStep,
+} from './lessons';
+
+export type LevelGroup = 'lessons' | 'trials' | 'clinic';
 
 export interface Step {
   pc: number;
@@ -8,6 +26,10 @@ export interface Step {
   prompt: string;
   /** Revealed after answering */
   answer: string;
+  /** Musical role for pattern drills (e.g., "Root", "Major 3rd", "5th") */
+  degree?: string;
+  patternIdx?: number;
+  patternLen?: number;
 }
 
 export interface Item {
@@ -25,8 +47,13 @@ export interface Level {
   /** lesson: a planned sequence of exact fretboard positions */
   plan?: (ctx: PlanCtx) => PlanStep[];
   kind?: 'drill' | 'lesson' | 'primer';
-  group?: 'learn' | 'practice' | 'theory';
-  /** share of correct answers in the final mix needed to pass a lesson */
+  group?: LevelGroup;
+  stage?: string;
+  /** Optional prerequisite level id that must be passed to unlock in Guided mode */
+  requires?: string;
+  /** Deprecated alias kept only for internal builder convenience */
+  stageRequires?: string;
+  /** share of correct answers in the final mix needed to pass a lesson/trial */
   passRate?: number;
   /** lesson focused on this string index (for display) */
   stringIdx?: number;
@@ -36,17 +63,9 @@ export interface Level {
 
 export type Chooser = (pool: number[]) => number;
 
-const NATURAL = [0, 2, 4, 5, 7, 9, 11];
 const ALL = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 const nm = (pc: number, acc: Accidental) => (acc === 'sharp' ? SHARP_NAMES : FLAT_NAMES)[pc];
-
-function noteItem(pool: number[]) {
-  return (acc: Accidental, chooser?: Chooser): Item => {
-    const pc = chooser ? chooser(pool) : pick(pool);
-    return { title: 'Play the note', steps: [{ pc, prompt: nm(pc, acc), answer: nm(pc, acc) }] };
-  };
-}
 
 function offsetItem(label: string, semis: number) {
   return (acc: Accidental, chooser?: Chooser): Item => {
@@ -56,47 +75,390 @@ function offsetItem(label: string, semis: number) {
   };
 }
 
-function patternItem(name: string, intervals: number[]) {
+function patternItem(name: string, intervals: readonly number[], degrees?: readonly string[]) {
   return (acc: Accidental): Item => {
     const root = Math.floor(Math.random() * 12);
-    const pcs = buildPcs(root, intervals);
+    const pcs = buildPcs(root, [...intervals]);
+    const rootName = nm(root, acc);
     return {
-      title: `${nm(root, acc)} ${name}`,
-      steps: pcs.map((pc, i) => ({
-        pc,
-        prompt: i === 0 ? `${nm(root, acc)} (root)` : `${nm(root, acc)} ${name}: note ${i + 1}/${pcs.length}`,
-        answer: nm(pc, acc),
-      })),
+      title: `${rootName} ${name}`,
+      steps: pcs.map((pc, i) => {
+        const deg = degrees?.[i] ?? (i === 0 ? 'Root' : `Note ${i + 1}`);
+        return {
+          pc,
+          degree: deg,
+          patternIdx: i,
+          patternLen: pcs.length,
+          prompt:
+            i === 0
+              ? `${rootName} ${name}: Root (1/${pcs.length})`
+              : `${rootName} ${name}: ${deg} (${i + 1}/${pcs.length})`,
+          answer: nm(pc, acc),
+        };
+      }),
     };
   };
 }
 
-const PRACTICE_IDS = new Set(['natural', 'all', 'octave']);
+const majTriadItem = patternItem('major triad', CHORDS['major triad'], ['Root', 'Major 3rd', '5th']);
+const minTriadItem = patternItem('minor triad', CHORDS['minor triad'], ['Root', 'Minor 3rd', '5th']);
+const dom7Item = patternItem('dominant 7th', CHORDS['dominant 7th arpeggio'], ['Root', '3rd', '5th', '♭7th']);
+const maj7Item = patternItem('major 7th', CHORDS['major 7th arpeggio'], ['Root', '3rd', '5th', 'Maj 7th']);
+const min7Item = patternItem('minor 7th', CHORDS['minor 7th arpeggio'], ['Root', '♭3rd', '5th', '♭7th']);
 
-const DRILLS: Level[] = [
-  { id: 'natural', title: 'Natural notes', desc: 'C D E F G A B', items: 10, make: noteItem(NATURAL) },
-  { id: 'all', title: 'All notes', desc: 'Sharps and flats included', items: 12, make: noteItem([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) },
-  { id: 'octave', title: 'Octaves', desc: 'Same note, other octave: play the root again', items: 8, make: offsetItem('Octave', 0) },
-  { id: 'fifth', title: 'Fifths', desc: 'Find the fifth above a root', items: 10, make: offsetItem('Fifth', 7) },
-  { id: 'major-triad', title: 'Major triads', desc: 'Root, 3rd, 5th', items: 4, make: patternItem('major triad', CHORDS['major triad']) },
-  { id: 'minor-triad', title: 'Minor triads', desc: 'Root, ♭3rd, 5th', items: 4, make: patternItem('minor triad', CHORDS['minor triad']) },
-  { id: 'minor-pent', title: 'Minor pentatonic', desc: '5 notes', items: 3, make: patternItem('minor pentatonic', SCALES['minor pentatonic']) },
-  { id: 'major-scale', title: 'Major scale', desc: '7 notes', items: 2, make: patternItem('major scale', SCALES['major scale']) },
-  { id: 'minor-scale', title: 'Natural minor scale', desc: '7 notes', items: 2, make: patternItem('natural minor scale', SCALES['natural minor scale']) },
-  { id: 'arp7', title: '7th arpeggios', desc: 'Dominant, major and minor 7ths', items: 4, make: (acc) => pick([
-    patternItem('dominant 7th arpeggio', CHORDS['dominant 7th arpeggio']),
-    patternItem('major 7th arpeggio', CHORDS['major 7th arpeggio']),
-    patternItem('minor 7th arpeggio', CHORDS['minor 7th arpeggio']),
-  ])(acc) },
-  { id: 'modes', title: 'Modes & blues', desc: 'Dorian, Mixolydian, blues', items: 2, make: (acc) => pick(['dorian', 'mixolydian', 'blues scale']
-    .map((n) => patternItem(n, SCALES[n])))(acc) },
+function thirdsTrialItem(acc: Accidental): Item {
+  const isMaj = Math.random() < 0.5;
+  return offsetItem(isMaj ? 'Major 3rd' : 'Minor 3rd', isMaj ? 4 : 3)(acc);
+}
+
+function seventhsTrialItem(acc: Accidental): Item {
+  const isFlat7 = Math.random() < 0.5;
+  return offsetItem(isFlat7 ? 'Flat 7th' : 'Major 7th', isFlat7 ? 10 : 11)(acc);
+}
+
+function bossTrialItem(acc: Accidental): Item {
+  const roll = Math.random();
+  if (roll < 0.34) return majTriadItem(acc);
+  if (roll < 0.67) return minTriadItem(acc);
+  return offsetItem(Math.random() < 0.5 ? 'Fifth' : 'Flat 7th', Math.random() < 0.5 ? 7 : 10)(acc);
+}
+
+const TRIAL_LEVELS: Level[] = [
+  // Stage 1 · Natural Notes (unlocked immediately)
+  {
+    id: 'trial-s1-lower',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 1 · Natural Notes',
+    title: 'Strings 1 & 2 Naturals',
+    desc: 'Mixed natural notes on your lowest two strings',
+    items: 0,
+    plan: stringsMixTrialPlan([0, 1], 10),
+    passRate: 0.8,
+  },
+  {
+    id: 'trial-s1-upper',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 1 · Natural Notes',
+    title: 'Strings 3 & 4 Naturals',
+    desc: 'Mixed natural notes on your upper strings',
+    items: 0,
+    plan: stringsMixTrialPlan([2, 3, 4, 5], 10),
+    passRate: 0.8,
+  },
+  {
+    id: 'learn-neck',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 1 · Natural Notes',
+    title: 'Whole-Neck Naturals Trial',
+    desc: 'Pass to unlock Stage 2 Neck Shapes',
+    items: 0,
+    plan: mixPlan(6, 14),
+    passRate: 0.85,
+  },
+  {
+    id: 'every-pos-natural',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 1 · Natural Notes',
+    title: 'Whole Neck: One Note (Naturals)',
+    desc: 'Find every position of one natural note across all strings',
+    items: 0,
+    plan: everyPositionPlan(true),
+    passRate: 0.85,
+  },
+
+  // Stage 2 · Neck Shapes (unlocked by Whole-Neck Naturals Trial)
+  {
+    id: 'octave',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 2 · Neck Shapes',
+    requires: 'learn-neck',
+    title: 'Octaves Jump Trial',
+    desc: 'Pass to unlock Stage 3 Sharps & Flats',
+    items: 8,
+    make: offsetItem('Octave', 0),
+    passRate: 0.8,
+  },
+  {
+    id: 'trial-regions',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 2 · Neck Shapes',
+    requires: 'learn-neck',
+    title: 'Low / High Region Jump',
+    desc: 'Switch cleanly between frets 0–5 and frets 6–12',
+    items: 0,
+    plan: regionsTrialPlan(10),
+    passRate: 0.8,
+  },
+
+  // Stage 3 · Chromatic Neck (unlocked by Octaves Jump Trial)
+  {
+    id: 'trial-acc-low',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 3 · Chromatic Neck',
+    requires: 'octave',
+    title: 'Sharps & Flats Check',
+    desc: 'Spot chromatics cleanly on lower strings',
+    items: 0,
+    plan: accLowTrialPlan(10),
+    passRate: 0.8,
+  },
+  {
+    id: 'learn-all',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 3 · Chromatic Neck',
+    requires: 'octave',
+    title: 'Full Chromatic Neck Trial',
+    desc: 'All 12 notes · Pass to unlock Stage 4 Intervals',
+    items: 0,
+    plan: mixPlan(6, 16, () => true),
+    passRate: 0.85,
+  },
+  {
+    id: 'every-pos-all',
+    kind: 'lesson',
+    group: 'trials',
+    stage: 'Stage 3 · Chromatic Neck',
+    requires: 'octave',
+    title: 'Whole Neck: One Note (All 12)',
+    desc: 'Find every position of any chromatic note across all strings',
+    items: 0,
+    plan: everyPositionPlan(false),
+    passRate: 0.85,
+  },
+
+  // Stage 4 · Intervals (unlocked by Full Chromatic Neck Trial)
+  {
+    id: 'fifth',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 4 · Intervals',
+    requires: 'learn-all',
+    title: 'Fifths Trial',
+    desc: 'Find the 5th above any random root',
+    items: 8,
+    make: offsetItem('Fifth', 7),
+    passRate: 0.8,
+  },
+  {
+    id: 'trial-thirds',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 4 · Intervals',
+    requires: 'learn-all',
+    title: 'Major & Minor 3rds Trial',
+    desc: 'Pass to unlock Stage 5 Core Scales',
+    items: 8,
+    make: thirdsTrialItem,
+    passRate: 0.8,
+  },
+  {
+    id: 'trial-sevenths',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 4 · Intervals',
+    requires: 'learn-all',
+    title: '7ths Trial (♭7 & Maj 7)',
+    desc: 'Find the ♭7th or Major 7th above any root',
+    items: 8,
+    make: seventhsTrialItem,
+    passRate: 0.8,
+  },
+
+  // Stage 5 · Scales (unlocked by Major & Minor 3rds Trial)
+  {
+    id: 'minor-pent',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 5 · Scales',
+    requires: 'trial-thirds',
+    title: 'Minor Pentatonic Trial',
+    desc: 'Play 5-note minor pentatonic from any root',
+    items: 2,
+    make: patternItem('minor pentatonic', SCALES['minor pentatonic'], ['Root', '♭3rd', '4th', '5th', '♭7th']),
+    passRate: 0.8,
+  },
+  {
+    id: 'major-scale',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 5 · Scales',
+    requires: 'trial-thirds',
+    title: 'Major Scale Trial',
+    desc: 'Play full 7-note major scale from any root',
+    items: 2,
+    make: patternItem('major scale', SCALES['major scale'], ['Root', '2nd', '3rd', '4th', '5th', '6th', '7th']),
+    passRate: 0.8,
+  },
+  {
+    id: 'minor-scale',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 5 · Scales',
+    requires: 'trial-thirds',
+    title: 'Natural Minor Scale Trial',
+    desc: 'Pass to unlock Stage 6 Chords & Modes',
+    items: 2,
+    make: patternItem('natural minor scale', SCALES['natural minor scale'], ['Root', '2nd', '♭3rd', '4th', '5th', '♭6th', '♭7th']),
+    passRate: 0.8,
+  },
+
+  // Stage 6 · Chords & Modes (unlocked by Natural Minor Scale Trial)
+  {
+    id: 'major-triad',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 6 · Chords & Modes',
+    requires: 'minor-scale',
+    title: 'Major Triads Trial',
+    desc: 'Root, Major 3rd & 5th from any root',
+    items: 4,
+    make: majTriadItem,
+    passRate: 0.8,
+  },
+  {
+    id: 'minor-triad',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 6 · Chords & Modes',
+    requires: 'minor-scale',
+    title: 'Minor Triads Trial',
+    desc: 'Root, Minor 3rd & 5th from any root',
+    items: 4,
+    make: minTriadItem,
+    passRate: 0.8,
+  },
+  {
+    id: 'arp7',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 6 · Chords & Modes',
+    requires: 'minor-scale',
+    title: '7th Arpeggios Trial',
+    desc: 'Dom7, Maj7 & Min7 chord tones from any root',
+    items: 3,
+    make: (acc) => pick([dom7Item, maj7Item, min7Item])(acc),
+    passRate: 0.8,
+  },
+  {
+    id: 'modes',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 6 · Chords & Modes',
+    requires: 'minor-scale',
+    title: 'Modes & Blues Trial',
+    desc: 'Dorian, Mixolydian & Blues scales from any root',
+    items: 2,
+    make: (acc) =>
+      pick([
+        patternItem('dorian mode', SCALES.dorian, ['Root', '2nd', '♭3rd', '4th', '5th', 'Nat 6th', '♭7th']),
+        patternItem('mixolydian mode', SCALES.mixolydian, ['Root', '2nd', '3rd', '4th', '5th', '6th', '♭7th']),
+        patternItem('blues scale', SCALES['blues scale'], ['Root', '♭3rd', '4th', '♭5th', '5th', '♭7th']),
+      ])(acc),
+    passRate: 0.8,
+  },
+  {
+    id: 'trial-boss',
+    kind: 'drill',
+    group: 'trials',
+    stage: 'Stage 6 · Chords & Modes',
+    requires: 'major-triad',
+    title: 'Fretboard Mastery Boss',
+    desc: 'Mixed triads + intervals gauntlet',
+    items: 5,
+    make: bossTrialItem,
+    passRate: 0.85,
+  },
 ];
 
-const SHARED_DRILLS: Level[] = [
-  { id: 'focus', kind: 'lesson', group: 'practice', title: 'Focus: my weakest notes', desc: 'Smart review of the notes you need most', items: 0, plan: focusPlan, passRate: 0.85 },
-  ...DRILLS.map((l): Level => ({ ...l, kind: 'drill', group: PRACTICE_IDS.has(l.id) ? 'practice' : 'theory' })),
-  { id: 'every-pos-natural', kind: 'lesson', group: 'practice', title: 'Same note: whole neck (naturals)', desc: 'Play every position of one note across all strings (0–12)', items: 0, plan: everyPositionPlan(true), passRate: 0.85 },
-  { id: 'every-pos-all', kind: 'lesson', group: 'practice', title: 'Same note: whole neck (all 12)', desc: 'Find every position of any note (incl. ♯/♭) across all strings', items: 0, plan: everyPositionPlan(false), passRate: 0.85 },
+const CLINIC_LEVELS: Level[] = [
+  {
+    id: 'focus',
+    kind: 'lesson',
+    group: 'clinic',
+    stage: 'Adaptive Telemetry Clinics',
+    title: 'Weakest Notes Recovery',
+    desc: 'Guided refresher + check-in on your lowest-accuracy MAP frets',
+    items: 0,
+    plan: focusPlan,
+    relaxedTiming: true,
+    passRate: 0.8,
+  },
+  {
+    id: 'clinic-overdue',
+    kind: 'lesson',
+    group: 'clinic',
+    stage: 'Adaptive Telemetry Clinics',
+    title: 'Overdue SRS Refresh',
+    desc: 'Drills only notes due for spaced-repetition review',
+    items: 0,
+    plan: overdueClinicPlan,
+    passRate: 0.8,
+  },
+  {
+    id: 'clinic-speed',
+    kind: 'lesson',
+    group: 'clinic',
+    stage: 'Adaptive Telemetry Clinics',
+    title: 'Speed Builder (Slow Recall)',
+    desc: 'Push accurate notes above 1.25s down to instant recall',
+    items: 0,
+    plan: speedClinicPlan,
+    passRate: 0.8,
+  },
+  {
+    id: 'clinic-zone',
+    kind: 'lesson',
+    group: 'clinic',
+    stage: 'Adaptive Telemetry Clinics',
+    title: 'Weakest Neck Zone Clinic',
+    desc: 'Auto-targets your lowest-pass zone (0–4, 5–8, 9–12, or Accidentals)',
+    items: 0,
+    plan: weakZoneClinicPlan,
+    passRate: 0.8,
+  },
+  {
+    id: 'clinic-string',
+    kind: 'lesson',
+    group: 'clinic',
+    stage: 'Adaptive Telemetry Clinics',
+    title: 'Weakest String Clinic',
+    desc: 'Focused refresher on your lowest-scoring string',
+    items: 0,
+    plan: weakStringClinicPlan,
+    relaxedTiming: true,
+    passRate: 0.8,
+  },
+  {
+    id: 'clinic-polish',
+    kind: 'lesson',
+    group: 'clinic',
+    stage: 'Adaptive Telemetry Clinics',
+    title: 'Intonation & Cleanliness Polish',
+    desc: 'Untimed precision polish on sharp/flat or noisy spots',
+    items: 0,
+    plan: polishClinicPlan,
+    relaxedTiming: true,
+    passRate: 0.8,
+  },
+  {
+    id: 'clinic-trouble-note',
+    kind: 'lesson',
+    group: 'clinic',
+    stage: 'Adaptive Telemetry Clinics',
+    title: 'Trouble Note Whole-Neck Sweep',
+    desc: 'Auto-picks your weakest pitch class and sweeps every string',
+    items: 0,
+    plan: troubleNoteSweepPlan,
+    passRate: 0.8,
+  },
 ];
 
 const LEVEL_CACHE = new Map<number, Level[]>();
@@ -105,7 +467,7 @@ export function getLevels(numStrings = 4): Level[] {
   const n = Math.max(4, Math.min(6, numStrings));
   let cached = LEVEL_CACHE.get(n);
   if (!cached) {
-    cached = [...makeLearnLevels(n), ...SHARED_DRILLS];
+    cached = [...makeLearnLevels(n), ...TRIAL_LEVELS, ...CLINIC_LEVELS];
     LEVEL_CACHE.set(n, cached);
   }
   return cached;
@@ -113,15 +475,13 @@ export function getLevels(numStrings = 4): Level[] {
 
 export const LEVELS: Level[] = getLevels(4);
 
-/** Learn path is sequential; practice drills are always open; theory unlocks after the whole-neck lesson. */
+/** Stage-based unlocking: Clinics & Stage 1 open from day 1; Gate Trials unlock subsequent stages. */
 export function isUnlocked(
   level: Level,
   progress: Record<string, { passed: boolean }>,
-  levels: Level[] = LEVELS,
+  _levels: Level[] = LEVELS,
 ): boolean {
-  if (level.group === 'practice') return true;
-  if (level.group === 'theory') return !!progress['learn-neck']?.passed;
-  const learn = levels.filter((l) => l.group === 'learn');
-  const i = learn.findIndex((l) => l.id === level.id);
-  return i <= 0 || !!progress[learn[i - 1].id]?.passed;
+  if (level.group === 'clinic') return true;
+  if (!level.requires) return true;
+  return !!progress[level.requires]?.passed;
 }
