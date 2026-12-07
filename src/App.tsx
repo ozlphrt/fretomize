@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { db } from './store/db';
 import { useSettings } from './store/settings';
-import { Tuner } from './ui/Tuner';
 import { Drill } from './ui/Drill';
 import { Jam } from './ui/Jam';
 import { PlacementModal } from './ui/PlacementModal';
@@ -11,7 +10,7 @@ import './App.css';
 import './theme-synth.css';
 import './theme-light.css';
 
-type ModalId = 'jam' | 'tuner' | 'progress' | 'settings' | null;
+type ModalId = 'jam' | 'progress' | 'settings' | null;
 
 export default function App() {
   const [modal, setModal] = useState<ModalId>(null);
@@ -149,7 +148,7 @@ export default function App() {
             aria-label="Controls"
             aria-expanded={modal === null && rackOpen}
             onClick={toggleRack}
-            title="Slide SESSION & METRONOME controls in or out"
+            title="Session controls, metronome & live chromatic tuner"
           >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="sliders-icon">
               <line x1="5" y1="4" x2="5" y2="20" />
@@ -170,9 +169,6 @@ export default function App() {
           </button>
           <button data-tab="jam" className={`hw-tab ${modal === 'jam' ? 'active' : ''}`} onClick={() => toggleModal('jam')}>
             JAM
-          </button>
-          <button data-tab="tuner" className={`hw-tab ${modal === 'tuner' ? 'active' : ''}`} onClick={() => toggleModal('tuner')}>
-            TUNER
           </button>
           <button data-tab="map" className={`hw-tab ${modal === 'progress' ? 'active' : ''}`} onClick={() => toggleModal('progress')}>
             MAP
@@ -212,8 +208,6 @@ export default function App() {
         <Drill onOpenPlacement={() => setPlacementOpen('start')} />
       ) : modal === 'jam' ? (
         <Jam key="j" />
-      ) : modal === 'tuner' ? (
-        <Tuner key="t" />
       ) : modal === 'progress' ? (
         <Progress
           key="p"

@@ -29,6 +29,7 @@ import { clearSession, loadSession, saveSession } from '../store/session';
 import { KnobNumber, KnobSelect, Toggle } from './Knob';
 import { SevenSeg } from './SevenSeg';
 import { TopLevelBar } from './TopLevelBar';
+import { Tuner, type TunerReadingInfo } from './Tuner';
 
 type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
 const PREP_MS = 900;
@@ -108,6 +109,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
   const [patternResults, setPatternResults] = useState<Record<number, boolean>>({});
+  const [tunerInfo, setTunerInfo] = useState<TunerReadingInfo>({ reading: null, inTune: false, positions: [] });
 
   const st = useRef({
     phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, promptT: 0, onsetT: 0,
@@ -770,7 +772,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     }
   }
 
-  function stopToIdle() {
+  function stopToIdle(stopAudio = true) {
     clearPrepTimer();
     coachFinishedRef.current = false;
     setCoachSpeaking(false);
@@ -789,12 +791,21 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     setAdaptiveBanner(null);
     setReinforceNote(null);
     setPatternResults({});
-    void engine.stop();
+    if (stopAudio) void engine.stop();
     metronome.stop();
     setMetRunning(false);
     setBeat(null);
     setPhase('idle');
   }
+
+  useEffect(() => {
+    if (rackOpen) {
+      if (st.current.phase !== 'idle') stopToIdle(false);
+    } else {
+      setTunerInfo({ reading: null, inTune: false, positions: [] });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rackOpen]);
 
   const avg = scored.length ? scored.reduce((s, r) => s + r.score, 0) / scored.length : 0;
   const correct = scored.filter((r) => r.pass).length;
@@ -803,6 +814,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   spaceActionRef.current = () => {};
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (rackOpen) return;
       if (e.code !== 'Space' && e.key !== ' ') return;
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
@@ -814,7 +826,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [rackOpen]);
 
   if (phase === 'primer') {
     return <Primer onDone={() => setPhase('idle')} />;
@@ -1412,6 +1424,9 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         </section>
       </div>
 
+      {rackOpen ? (
+        <Tuner embedded paused={syncStatus !== null} onReadingChange={setTunerInfo} />
+      ) : (
       <section className="module p-live-console">
         <header className="live-head">
           <div className="live-head-l">
@@ -1462,7 +1477,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                 >
                   {idx + 1 >= steps.length ? 'FINISH ▶' : 'NEXT ▶'}
                 </button>
-                <button className="master-key pause" title="Pause session (Space)" onClick={stopToIdle}>PAUSE ❚❚</button>
+                <button className="master-key pause" title="Pause session (Space)" onClick={() => stopToIdle()}>PAUSE ❚❚</button>
               </div>
             ) : isDone ? (
               <div className="head-actions">
@@ -1665,16 +1680,27 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           <LedBar value={isMicLive ? (timed && step?.kind !== 'intro' ? (phase === 'listen' ? remaining : 0) : (phase === 'listen' ? 1 : 0)) : 0} segments={30} />
         </div>
       </section>
+      )}
 
       <div className="strip session-strip">
-        <Fretboard
-          tuning={tuning}
-          markers={sessionMarkers}
-          accidental={settings.accidental}
-          activeString={activeTargetString}
-          animKey={isRunning ? `${idx}-${phase}` : undefined}
-          wide
-        />
+        {rackOpen ? (
+          <Fretboard
+            tuning={tuning}
+            highlight={tunerInfo.positions}
+            colorAt={() => (tunerInfo.inTune ? '#3dff8a' : '#ffa63a')}
+            labels={!!tunerInfo.reading}
+            wide
+          />
+        ) : (
+          <Fretboard
+            tuning={tuning}
+            markers={sessionMarkers}
+            accidental={settings.accidental}
+            activeString={activeTargetString}
+            animKey={isRunning ? `${idx}-${phase}` : undefined}
+            wide
+          />
+        )}
       </div>
     </div>
   );

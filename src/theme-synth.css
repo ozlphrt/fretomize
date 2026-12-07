@@ -10205,3 +10205,27 @@ button.top-lvl-screen {
   padding: .14rem .42rem !important;
   font-size: .58rem !important;
 }
+
+/* Embedded Chromatic Tuner occupying the right console area when Controls drawer is open */
+.rack.main-console .p-tuner-single {
+  grid-area: console !important;
+  height: 100%;
+  min-height: 0;
+  overflow: visible;
+  gap: .45rem !important;
+  padding: .62rem .92rem .68rem !important;
+}
+
+.rack.main-console .p-tuner-single .tuner-twin-monitors {
+  gap: .78rem;
+}
+
+.rack.main-console .p-tuner-single .tuner-twin-monitors > .tuner-note-box,
+.rack.main-console .p-tuner-single .tuner-twin-monitors > .vu-bezel {
+  min-height: 8.5rem !important;
+}
+
+.rack.main-console .p-tuner-single .tuner-bottom-bar {
+  gap: 1rem;
+  padding: .42rem .95rem .48rem;
+}

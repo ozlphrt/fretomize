@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { engine } from '../audio/engine';
 import { nearestNote, noteName, midiToFreq, centsOff } from '../music/notes';
-import { getTuning, positionsForMidi, TUNINGS } from '../music/fretboard';
+import { getTuning, positionsForMidi, TUNINGS, type Position } from '../music/fretboard';
 import { onsetMinLevel, useSettings } from '../store/settings';
 import { SevenSeg } from './SevenSeg';
 import { KnobNumber, KnobSelect, Toggle } from './Knob';
 import { Fretboard } from './Fretboard';
 import { stepVuSpring, type VuSpringState } from './vuSpring';
+
+export interface TunerReadingInfo {
+  reading: { midi: number; cents: number; freq: number } | null;
+  inTune: boolean;
+  positions: Position[];
+}
 
 /** Authentic backlit studio analog VU meter (-50 .. +50 cents), dynamically scaled to fill its window. */
 function AnalogVuMeter({
@@ -312,7 +318,15 @@ function AnalogVuMeter({
   );
 }
 
-export function Tuner() {
+export function Tuner({
+  embedded = false,
+  paused = false,
+  onReadingChange,
+}: {
+  embedded?: boolean;
+  paused?: boolean;
+  onReadingChange?: (info: TunerReadingInfo) => void;
+} = {}) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const a4 = useSettings((s) => s.a4);
@@ -370,6 +384,12 @@ export function Tuner() {
 
   useEffect(() => {
     let cancelled = false;
+    if (paused) {
+      setRunning(false);
+      setReading(null);
+      void engine.stop();
+      return;
+    }
     const startAuto = async () => {
       try {
         const { deviceId: devId, tuningId: tid } = useSettings.getState();
@@ -392,7 +412,7 @@ export function Tuner() {
       cancelled = true;
       void engine.stop();
     };
-  }, []);
+  }, [paused]);
 
   useEffect(() => {
     if (running) engine.setMode(tuning.category);
@@ -427,9 +447,20 @@ export function Tuner() {
 
   const tunerPos = reading ? positionsForMidi(reading.midi, tuning) : [];
 
-  return (
-    <div className="rack tuner-single">
-      <section className="module p-tuner-single">
+  useEffect(() => {
+    onReadingChange?.({ reading, inTune, positions: tunerPos });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reading, inTune, tuningId]);
+
+  useEffect(() => {
+    return () => {
+      onReadingChange?.({ reading: null, inTune: false, positions: [] });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const tunerPanel = (
+    <section className="module p-tuner-single">
         <header className="live-head">
           <div className="live-head-l">
             <span className="live-title">CHROMATIC TUNER</span>
@@ -506,7 +537,14 @@ export function Tuner() {
             />
           </div>
         </div>
-      </section>
+    </section>
+  );
+
+  if (embedded) return tunerPanel;
+
+  return (
+    <div className="rack tuner-single">
+      {tunerPanel}
 
       <div className="strip">
         <Fretboard tuning={tuning} highlight={tunerPos} colorAt={() => (inTune ? '#3dff8a' : '#ffa63a')} labels={!!reading} wide />
