@@ -4,13 +4,12 @@ import { useSettings } from './store/settings';
 import { Drill } from './ui/Drill';
 import { Jam } from './ui/Jam';
 import { PlacementModal } from './ui/PlacementModal';
-import { Settings } from './ui/Settings';
 import { Progress } from './ui/Progress';
 import './App.css';
 import './theme-synth.css';
 import './theme-light.css';
 
-type ModalId = 'jam' | 'progress' | 'settings' | null;
+type ModalId = 'jam' | 'progress' | null;
 
 export default function App() {
   const [modal, setModal] = useState<ModalId>(null);
@@ -148,7 +147,7 @@ export default function App() {
             aria-label="Controls"
             aria-expanded={modal === null && rackOpen}
             onClick={toggleRack}
-            title="Session controls, metronome & live chromatic tuner"
+            title="Studio settings, live tuner, audio & calibration"
           >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="sliders-icon">
               <line x1="5" y1="4" x2="5" y2="20" />
@@ -172,9 +171,6 @@ export default function App() {
           </button>
           <button data-tab="map" className={`hw-tab ${modal === 'progress' ? 'active' : ''}`} onClick={() => toggleModal('progress')}>
             MAP
-          </button>
-          <button data-tab="setup" className={`hw-tab ${modal === 'settings' ? 'active' : ''}`} onClick={() => toggleModal('settings')}>
-            SETUP
           </button>
           <button
             data-tab="theme"
@@ -208,14 +204,12 @@ export default function App() {
         <Drill onOpenPlacement={() => setPlacementOpen('start')} />
       ) : modal === 'jam' ? (
         <Jam key="j" />
-      ) : modal === 'progress' ? (
+      ) : (
         <Progress
           key="p"
           onOpenPlayer={openPlayer}
           onOpenPlacement={() => setPlacementOpen('start')}
         />
-      ) : (
-        <Settings key="s" onOpenPlacement={() => setPlacementOpen('start')} />
       )}
 
       {placementOpen !== null && (

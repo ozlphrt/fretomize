@@ -1609,3 +1609,42 @@ html[data-theme="light"] .live-left .stage-program-bar {
   background: transparent;
   border-bottom: 0;
 }
+
+/* Compact horizontal Studio Dock (Light Theme) */
+html[data-theme="light"] .module.p-dock-card > header {
+  border-bottom-color: #bfb8aa;
+}
+
+html[data-theme="light"] .p-dock-card select {
+  background: #f5f1e8;
+  border-color: #b0a899;
+  color: #1f1b15;
+}
+
+html[data-theme="light"] .dock-status-chip {
+  background: #e9e4da;
+  border-color: #b8b0a1;
+  color: #423c34;
+}
+
+html[data-theme="light"] .dock-status-chip.live {
+  background: #d3ecd9;
+  border-color: #4aa36c;
+  color: #085c2d;
+}
+
+html[data-theme="light"] .p-dock-card .dock-tone-btn.on {
+  background: linear-gradient(180deg, #fce7be, #efc47a) !important;
+  border-color: #c26a0a !important;
+  color: #4f2200 !important;
+}
+
+html[data-theme="light"] .dock-tele-pill {
+  background: linear-gradient(180deg, #efe7d6, #e2d5ba);
+  border-color: #a99878;
+  box-shadow: inset 0 .08rem .22rem rgba(80, 50, 12, .16);
+}
+
+html[data-theme="light"] .dock-tele-pill b {
+  color: #6b3100;
+}

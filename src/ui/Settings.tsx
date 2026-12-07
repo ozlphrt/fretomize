@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioEngine, engine } from '../audio/engine';
 import { runBeatSyncCalibration } from '../audio/beatSync';
-import { MET_SOUNDS, metronome, type MetSound } from '../audio/metronome';
 import { OnsetDetector } from '../audio/onset';
-import { ROOM_GATES, type RoomGate } from '../audio/roomFilter';
 import { playHit, playReferenceNote, SOUND_KITS, type SoundKit } from '../audio/sfx';
 import {
   listEnglishVoices,
@@ -14,11 +12,11 @@ import {
   subscribeVoices,
   type VoiceOption,
 } from '../audio/speech';
-import { onsetMinLevel, useSettings } from '../store/settings';
-import { getTuning, TUNINGS } from '../music/fretboard';
-import { LedBar } from './Leds';
+import type { Accidental } from '../music/notes';
+import { getTuning } from '../music/fretboard';
 import { exportBackup, importBackup } from '../store/backup';
-import { KnobNumber, KnobSelect, Toggle } from './Knob';
+import { onsetMinLevel, useSettings } from '../store/settings';
+import { LedBar } from './Leds';
 
 type Cal = 'idle' | 'noise' | 'latency-wait' | 'latency-go' | 'sync' | 'done';
 
@@ -30,7 +28,13 @@ const VOICE_SAMPLES = [
   'E, low E, fret 12',
 ];
 
-export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}) {
+export function Settings({
+  onOpenPlacement,
+  onAudioBusyChange,
+}: {
+  onOpenPlacement?: () => void;
+  onAudioBusyChange?: (busy: boolean) => void;
+} = {}) {
   const s = useSettings();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>(() => listEnglishVoices());
@@ -41,7 +45,9 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
   const [cal, setCal] = useState<Cal>('idle');
   const [msg, setMsg] = useState('');
   const [level, setLevel] = useState(0);
+
   const cancel = useRef(false);
+  const busyRef = useRef(false);
   const syncAbortRef = useRef<AbortController | null>(null);
   const previewTokenRef = useRef(0);
 
@@ -64,14 +70,17 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
   }
 
   async function refreshDevices() {
+    const needRelease = !busyRef.current;
     try {
-      // labels are only available after permission is granted
       const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
       tmp.getTracks().forEach((t) => t.stop());
     } catch (e) {
       setMsg((e as Error).message);
     }
     setDevices(await AudioEngine.listInputs());
+    if (needRelease) {
+      // keep tuner undisturbed when scanning devices
+    }
   }
 
   useEffect(() => {
@@ -80,75 +89,101 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
       cancel.current = true;
       syncAbortRef.current?.abort();
       stopSpeech();
-      void engine.stop();
+      if (busyRef.current) {
+        busyRef.current = false;
+        onAudioBusyChange?.(false);
+        void engine.stop();
+      }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   async function calibrate() {
+    if (busyRef.current) return;
     cancel.current = false;
+    busyRef.current = true;
+    onAudioBusyChange?.(true);
     const mode = getTuning(s.tuningId).category;
     try {
       await engine.start(s.deviceId || undefined, mode);
+      setCal('noise');
+      setMsg('Mute strings — measuring room noise (2s)…');
+      const levels: number[] = [];
+      const unsub = engine.subscribe((f) => {
+        levels.push(f.rms);
+        setLevel(f.rms);
+      });
+      await sleep(2000);
+      unsub();
+      if (cancel.current) return;
+
+      levels.sort((a, b) => a - b);
+      const floor = levels[Math.floor(levels.length * 0.95)] ?? 0.005;
+      s.set({ noiseFloor: floor });
+
+      const det = new OnsetDetector(onsetMinLevel(floor, mode));
+      const samples: number[] = [];
+      for (let i = 0; i < 3 && !cancel.current; i++) {
+        setCal('latency-wait');
+        setMsg(`Wait for cue… (${i + 1}/3)`);
+        await sleep(1200 + Math.random() * 1100);
+        if (cancel.current) break;
+        det.reset();
+        const cue = performance.now();
+        setCal('latency-go');
+        setMsg('PLAY NOW!');
+        const t = await new Promise<number | null>((resolve) => {
+          const off = engine.subscribe((f) => {
+            if (det.push(f)) {
+              off();
+              resolve(f.t - cue);
+            } else if (f.t - cue > 3000) {
+              off();
+              resolve(null);
+            }
+          });
+        });
+        if (t !== null) samples.push(t);
+        await sleep(500);
+      }
+      await engine.stop();
+      if (samples.length) {
+        samples.sort((a, b) => a - b);
+        const lat = Math.round(samples[samples.length >> 1]);
+        s.set({ latencyMs: lat });
+        setMsg(`Calibrated: floor ${floor.toFixed(4)}, offset ${lat}ms`);
+      } else {
+        setMsg(`Saved floor ${floor.toFixed(4)} (no pluck detected)`);
+      }
+      setCal('done');
     } catch (e) {
       setMsg((e as Error).message);
-      return;
+      setCal('done');
+      await engine.stop();
+    } finally {
+      busyRef.current = false;
+      onAudioBusyChange?.(false);
     }
-    // 1) noise floor: stay silent for 2 s (mute strings)
-    setCal('noise');
-    setMsg('Stay silent and mute your strings for 2 seconds…');
-    const levels: number[] = [];
-    const unsub = engine.subscribe((f) => { levels.push(f.rms); setLevel(f.rms); });
-    await sleep(2000);
-    unsub();
-    levels.sort((a, b) => a - b);
-    const floor = levels[Math.floor(levels.length * 0.95)] ?? 0.005;
-    s.set({ noiseFloor: floor });
-
-    // 2) reaction latency: play any note as soon as you see the cue (3 times)
-    const det = new OnsetDetector(onsetMinLevel(floor, mode));
-    const samples: number[] = [];
-    for (let i = 0; i < 3 && !cancel.current; i++) {
-      setCal('latency-wait');
-      setMsg(`Get ready… (${i + 1}/3)`);
-      await sleep(1200 + Math.random() * 1200);
-      det.reset();
-      const cue = performance.now();
-      setCal('latency-go');
-      setMsg('PLAY NOW!');
-      const t = await new Promise<number | null>((resolve) => {
-        const off = engine.subscribe((f) => {
-          if (det.push(f)) { off(); resolve(f.t - cue); }
-          else if (f.t - cue > 3000) { off(); resolve(null); }
-        });
-      });
-      if (t !== null) samples.push(t);
-      await sleep(600);
-    }
-    await engine.stop();
-    if (samples.length) {
-      samples.sort((a, b) => a - b);
-      s.set({ latencyMs: Math.round(samples[samples.length >> 1]) });
-      setMsg(`Done. Noise floor ${floor.toFixed(4)}, reaction offset ${samples[samples.length >> 1].toFixed(0)} ms.`);
-    } else {
-      setMsg('No notes detected during the latency test. Noise floor was saved; try again.');
-    }
-    setCal('done');
   }
 
   async function syncBeat() {
     if (syncAbortRef.current) {
       syncAbortRef.current.abort();
       syncAbortRef.current = null;
+      busyRef.current = false;
+      onAudioBusyChange?.(false);
       setCal('idle');
-      setMsg('Beat sync cancelled.');
+      setMsg('Beat sync cancelled');
       return;
     }
     const ctrl = new AbortController();
     syncAbortRef.current = ctrl;
+    busyRef.current = true;
+    onAudioBusyChange?.(true);
     setCal('sync');
-    setMsg(`Count-in starting (${Math.min(100, Math.max(70, s.bpm))} BPM)… pluck any string 4 times cleanly on each click.`);
+    setMsg(`Count-in (${Math.min(100, Math.max(70, s.bpm))} BPM)… pluck on 4 clicks`);
     try {
       const res = await runBeatSyncCalibration({
         deviceId: s.deviceId || undefined,
@@ -159,16 +194,16 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
         signal: ctrl.signal,
         onProgress: (label, count, total) => {
           if (ctrl.signal.aborted) return;
-          if (label === 'COUNT IN…') setMsg(`Count-in… pluck on the next ${total} clicks`);
-          else if (count < total) setMsg(`Listening (${count}/${total} captured) — keep plucking on each click`);
+          if (label === 'COUNT IN…') setMsg(`Count-in… pluck on next ${total} clicks`);
+          else if (count < total) setMsg(`Listening (${count}/${total}) — keep plucking on click`);
         },
       });
       if (ctrl.signal.aborted) return;
       if (res) {
         s.set({ beatOffsetMs: res.offsetMs });
-        setMsg(`Beat sync saved: ${res.offsetMs >= 0 ? '+' : ''}${res.offsetMs} ms (from ${res.samples.length} plucks).`);
+        setMsg(`Beat sync saved: ${res.offsetMs >= 0 ? '+' : ''}${res.offsetMs}ms`);
       } else {
-        setMsg('Could not detect enough plucks on the beat. Check mic input level and try again.');
+        setMsg('Could not detect plucks — check mic level');
       }
       setCal('done');
     } catch (e) {
@@ -178,14 +213,18 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
       }
     } finally {
       if (syncAbortRef.current === ctrl) syncAbortRef.current = null;
+      busyRef.current = false;
+      onAudioBusyChange?.(false);
     }
   }
 
+  const calBusy = cal !== 'idle' && cal !== 'done';
+
   return (
-    <div className="rack settings-synth">
-      <section className="module p-setup-card">
+    <div className="setup-dock" data-testid="setup-dock">
+      <section className="module p-dock-card p-dock-audio">
         <header>
-          <span>AUDIO &amp; INSTRUMENT</span>
+          <span>AUDIO &amp; VOICE</span>
           <div className="top-seg theme-seg" role="group" aria-label="Theme">
             <button type="button" className={s.theme === 'dark' ? 'active' : ''} onClick={() => s.set({ theme: 'dark' })}>
               DARK
@@ -196,144 +235,94 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
           </div>
         </header>
 
-        <div className="setup-field">
-          <span className="kunit-label">INPUT DEVICE</span>
-          <div className="setup-device-row">
-            <select value={s.deviceId} onChange={(e) => s.set({ deviceId: e.target.value })}>
-              <option value="">Default Audio Input</option>
-              {devices.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || 'Input ' + d.deviceId.slice(0, 6)}</option>)}
-            </select>
-            <button type="button" className="head-key neutral" onClick={refreshDevices}>SCAN</button>
-          </div>
-        </div>
-
-        <div className="setup-field">
-          <span className="kunit-label">INSTRUMENT / TUNING</span>
-          <select value={s.tuningId} onChange={(e) => s.set({ tuningId: e.target.value })}>
-            <optgroup label="Bass Guitars">
-              {TUNINGS.filter((t) => t.category === 'bass').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </optgroup>
-            <optgroup label="Electric / Acoustic Guitars">
-              {TUNINGS.filter((t) => t.category === 'guitar').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </optgroup>
-          </select>
-        </div>
-
-        <div className="kgrid setup-knobs">
-          <KnobNumber label="REF A4" value={s.a4} min={432} max={448} step={1} onChange={(v) => s.set({ a4: v })} format={(v) => `${v} Hz`} />
-          <KnobSelect
-            label="UI SCALE"
-            value={s.uiScale}
-            onChange={(v) => s.set({ uiScale: v })}
-            options={[
-              { value: 0.85, label: '85%' },
-              { value: 1, label: 'Auto Fit' },
-              { value: 1.15, label: '115%' },
-              { value: 1.3, label: '130%' },
-            ]}
-          />
-          <KnobSelect
-            label="NOTE NAMES"
-            value={s.accidental}
-            onChange={(v) => s.set({ accidental: v })}
-            options={[{ value: 'sharp' as const, label: 'Sharps' }, { value: 'flat' as const, label: 'Flats' }]}
-          />
-        </div>
-
-        <div className="setup-audio-deck">
-          <div className="setup-voice-row">
-            <Toggle
-              inline
-              label="SPEAK NOTES"
-              on={s.speakNotes}
-              onLabel="SPEAK ON"
-              offLabel="SPEAK OFF"
-              led
-              onChange={(v) => {
-                s.set({ speakNotes: v });
-                if (v) void previewVoice('Note A, open');
-                else {
-                  previewTokenRef.current += 1;
-                  setSpeaking(false);
-                  stopSpeech();
-                }
-              }}
-            />
-            <select
-              className="setup-voice-select"
-              aria-label="Voice"
-              value={s.voiceURI}
-              disabled={!speechSupported()}
-              onChange={(e) => {
-                const uri = e.target.value;
-                s.set({ voiceURI: uri });
-                const phrase = VOICE_SAMPLES[sampleIdx % VOICE_SAMPLES.length];
-                void previewVoice(phrase, uri);
-              }}
-            >
-              <option value="">Auto (Best Natural)</option>
-              {voices.map((v) => (
-                <option key={v.uri} value={v.uri}>
-                  {v.label} ({v.lang})
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="head-key neutral setup-voice-test"
-              disabled={!speechSupported()}
-              onClick={() => {
-                const phrase = VOICE_SAMPLES[sampleIdx % VOICE_SAMPLES.length];
-                setSampleIdx((i) => (i + 1) % VOICE_SAMPLES.length);
-                void previewVoice(phrase);
-              }}
-            >
-              TEST VOICE
-            </button>
-          </div>
-
-          <div className={`setup-subtitle-box ${speaking ? 'speaking' : ''}`} role="status" aria-live="polite">
-            <div className="setup-subtitle-head">
-              <span>VOICE SUBTITLES</span>
-              <span className="setup-subtitle-voice">
-                {speaking ? `SPEAKING · ${spokenVoice}` : spokenVoice}
-              </span>
-            </div>
-            <div className="setup-subtitle-text">
-              {subtitle ? `“${subtitle}”` : 'Press TEST VOICE to hear a note cue and verify subtitles'}
+        <div className="dock-row dock-row-audio">
+          <div className="dock-field dock-grow">
+            <span className="kunit-label">INPUT DEVICE</span>
+            <div className="dock-inline">
+              <select aria-label="Audio input device" value={s.deviceId} onChange={(e) => s.set({ deviceId: e.target.value })}>
+                <option value="">Default Audio Input</option>
+                {devices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || 'Input ' + d.deviceId.slice(0, 6)}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="head-key neutral" onClick={() => void refreshDevices()}>
+                SCAN
+              </button>
             </div>
           </div>
 
-          <div className="setup-sfx-row">
-            <Toggle
-              inline
-              label="SOUND FX"
-              on={s.sfxOn}
-              onLabel="SFX ON"
-              offLabel="SFX OFF"
-              led
-              onChange={(v) => {
-                s.set({ sfxOn: v });
-                if (v) playHit(true, s.soundKit);
-              }}
-            />
-            <Toggle
-              inline
-              label="REF TONE"
-              on={s.refToneOn}
-              onLabel="TONE ON"
-              offLabel="TONE OFF"
-              led
-              onChange={(v) => {
-                s.set({ refToneOn: v });
-                if (v) {
-                  const t = getTuning(s.tuningId);
-                  playReferenceNote(t.strings[0], { isGuitar: t.category === 'guitar', a4: s.a4 });
-                }
-              }}
-            />
+          <div className="dock-field">
+            <span className="kunit-label">NOTES</span>
             <select
-              className="setup-mini-select"
+              aria-label="Note spelling"
+              value={s.accidental}
+              onChange={(e) => s.set({ accidental: e.target.value as Accidental })}
+            >
+              <option value="sharp">Sharps (♯)</option>
+              <option value="flat">Flats (♭)</option>
+            </select>
+          </div>
+
+          <div className="dock-field">
+            <span className="kunit-label">SCALE</span>
+            <select
+              aria-label="UI Scale"
+              value={s.uiScale}
+              onChange={(e) => s.set({ uiScale: Number(e.target.value) })}
+            >
+              <option value={0.85}>85%</option>
+              <option value={1}>Auto Fit</option>
+              <option value={1.15}>115%</option>
+              <option value={1.3}>130%</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="dock-row dock-row-voice">
+          <div className="dock-field dock-grow">
+            <span className="kunit-label">
+              VOICE {speaking && subtitle ? `· “${subtitle}”` : spokenVoice !== 'System Default' ? `· ${spokenVoice}` : ''}
+            </span>
+            <div className="dock-inline">
+              <select
+                aria-label="Voice"
+                value={s.voiceURI}
+                disabled={!speechSupported()}
+                onChange={(e) => {
+                  const uri = e.target.value;
+                  s.set({ voiceURI: uri });
+                  const phrase = VOICE_SAMPLES[sampleIdx % VOICE_SAMPLES.length];
+                  void previewVoice(phrase, uri);
+                }}
+              >
+                <option value="">Auto (Best Natural)</option>
+                {voices.map((v) => (
+                  <option key={v.uri} value={v.uri}>
+                    {v.label} ({v.lang})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="head-key neutral"
+                disabled={!speechSupported()}
+                title={subtitle ? `Last tested: “${subtitle}”` : 'Hear a sample spoken note cue'}
+                onClick={() => {
+                  const phrase = VOICE_SAMPLES[sampleIdx % VOICE_SAMPLES.length];
+                  setSampleIdx((i) => (i + 1) % VOICE_SAMPLES.length);
+                  void previewVoice(phrase);
+                }}
+              >
+                {speaking ? 'SPEAKING' : 'TEST'}
+              </button>
+            </div>
+          </div>
+
+          <div className="dock-field">
+            <span className="kunit-label">SFX KIT</span>
+            <select
               aria-label="Sound kit"
               value={s.soundKit}
               onChange={(e) => {
@@ -344,67 +333,57 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
             >
               {SOUND_KITS.map((k) => (
                 <option key={k.id} value={k.id}>
-                  Kit: {k.label}
-                </option>
-              ))}
-            </select>
-            <select
-              className="setup-mini-select"
-              aria-label="Metronome click sound"
-              value={s.metSound}
-              onChange={(e) => {
-                const m = e.target.value as MetSound;
-                s.set({ metSound: m });
-                metronome.setSound(m);
-                metronome.preview(m, s.metVolume);
-              }}
-            >
-              {MET_SOUNDS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  Click: {m.label}
+                  {k.label}
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="setup-room-row">
-            <span className="kunit-label setup-room-lbl">ROOM GATE</span>
-            <select
-              className="setup-mini-select setup-room-select"
-              aria-label="Room noise gate"
-              value={s.roomGate}
-              onChange={(e) => s.set({ roomGate: e.target.value as RoomGate })}
+          <div className="dock-field">
+            <span className="kunit-label">REF TONE</span>
+            <button
+              type="button"
+              className={`head-toggle dock-tone-btn ${s.refToneOn ? 'on' : ''}`}
+              aria-pressed={s.refToneOn}
+              title="Play warm reference pitch on New Note intro steps"
+              onClick={() => {
+                const next = !s.refToneOn;
+                s.set({ refToneOn: next });
+                if (next) {
+                  const t = getTuning(s.tuningId);
+                  playReferenceNote(t.strings[0], { isGuitar: t.category === 'guitar', a4: s.a4 });
+                }
+              }}
             >
-              {ROOM_GATES.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.label}
-                </option>
-              ))}
-            </select>
-            <span className="setup-room-desc">
-              {ROOM_GATES.find((g) => g.id === s.roomGate)?.desc}
-            </span>
+              {s.refToneOn ? 'TONE ON' : 'TONE OFF'}
+            </button>
           </div>
         </div>
       </section>
 
-      <section className="module p-setup-card">
+      <section className="module p-dock-card p-dock-cal">
         <header>
           <span>CALIBRATION &amp; MEMORY</span>
+          <div className="dock-head-status">
+            {cal === 'noise' && <LedBar value={Math.min(1, level * 20)} segments={10} />}
+            <span className={`dock-status-chip ${cal === 'latency-go' || cal === 'sync' ? 'live' : ''}`} title={msg || 'Ready'}>
+              {msg || 'READY'}
+            </span>
+          </div>
         </header>
 
-        <div className="setup-tele-row">
-          <div className="tele-screen setup-tele">
-            <span className="tele-cap">NOISE FLOOR</span>
-            <div className="tele-val">{s.noiseFloor.toFixed(4)}</div>
+        <div className="dock-tele-row">
+          <div className="dock-tele-pill">
+            <span className="tele-cap">NOISE</span>
+            <b>{s.noiseFloor.toFixed(4)}</b>
           </div>
-          <div className="tele-screen setup-tele">
-            <span className="tele-cap">LATENCY OFFSET</span>
-            <div className="tele-val">{s.latencyMs} ms</div>
+          <div className="dock-tele-pill">
+            <span className="tele-cap">LATENCY</span>
+            <b>{s.latencyMs} ms</b>
           </div>
-          <div className="tele-screen setup-tele setup-tele-beat">
+          <div className="dock-tele-pill dock-tele-sync">
             <span className="tele-cap">BEAT SYNC</span>
-            <div className="setup-beat-ctrl">
+            <div className="dock-sync-ctrl">
               <button
                 type="button"
                 className="sq-step mini beat-nudge"
@@ -413,7 +392,7 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
               >
                 −
               </button>
-              <div className="tele-val">{s.beatOffsetMs >= 0 ? '+' : ''}{s.beatOffsetMs} ms</div>
+              <b>{s.beatOffsetMs >= 0 ? '+' : ''}{s.beatOffsetMs} ms</b>
               <button
                 type="button"
                 className="sq-step mini beat-nudge"
@@ -426,29 +405,19 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
           </div>
         </div>
 
-        <div className="notes-bay hero-notes setup-status-bay">
-          <span className="tele-cap">CALIBRATION STATUS</span>
-          <div className="notes-bay-items">
-            <span className={`chip ${cal === 'latency-go' || cal === 'sync' ? 'good' : 'neutral'}`}>
-              {msg || 'Ready — calibrate room noise/latency or run 4-beat metronome sync.'}
-            </span>
-          </div>
-          {cal === 'noise' && <LedBar value={Math.min(1, level * 20)} />}
-        </div>
-
-        <div className="setup-actions">
+        <div className="dock-actions">
           <button
             type="button"
             className="hw-action amber"
-            disabled={cal !== 'idle' && cal !== 'done'}
+            disabled={calBusy}
             onClick={() => void calibrate()}
           >
-            {cal !== 'idle' && cal !== 'done' && cal !== 'sync' ? 'CALIBRATING…' : 'CALIBRATE ▶'}
+            {calBusy && cal !== 'sync' ? 'CALIBRATING…' : 'CALIBRATE ▶'}
           </button>
           <button
             type="button"
             className="hw-action amber"
-            disabled={cal !== 'idle' && cal !== 'done' && cal !== 'sync'}
+            disabled={calBusy && cal !== 'sync'}
             onClick={() => void syncBeat()}
           >
             {cal === 'sync' ? 'STOP SYNC ■' : 'SYNC BEAT ▶'}
@@ -460,7 +429,6 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
               data-setup-placement
               onClick={() => {
                 syncAbortRef.current?.abort();
-                void engine.stop();
                 onOpenPlacement();
               }}
             >
@@ -468,17 +436,17 @@ export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } =
             </button>
           )}
           <button type="button" className="hw-action cream" onClick={() => void exportBackup()}>
-            EXPORT BACKUP
+            EXPORT
           </button>
           <label className="hw-action cream setup-import-btn">
-            <span>IMPORT BACKUP</span>
+            <span>IMPORT</span>
             <input
               type="file"
               accept="application/json"
               style={{ display: 'none' }}
               onChange={async (e) => {
                 const f = e.target.files?.[0];
-                if (f) setMsg(await importBackup(f).then(() => 'Backup imported. Reload to apply.').catch((err: Error) => err.message));
+                if (f) setMsg(await importBackup(f).then(() => 'Backup imported — reload to apply').catch((err: Error) => err.message));
               }}
             />
           </label>

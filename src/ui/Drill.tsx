@@ -27,9 +27,10 @@ import { LedBar, LedRows } from './Leds';
 import { Primer } from './Primer';
 import { clearSession, loadSession, saveSession } from '../store/session';
 import { KnobNumber, KnobSelect, Toggle } from './Knob';
+import { Settings } from './Settings';
 import { SevenSeg } from './SevenSeg';
 import { TopLevelBar } from './TopLevelBar';
-import { Tuner, type TunerReadingInfo } from './Tuner';
+import { Tuner } from './Tuner';
 
 type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
 const PREP_MS = 900;
@@ -109,7 +110,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
   const [patternResults, setPatternResults] = useState<Record<number, boolean>>({});
-  const [tunerInfo, setTunerInfo] = useState<TunerReadingInfo>({ reading: null, inTune: false, positions: [] });
+  const [setupAudioBusy, setSetupAudioBusy] = useState(false);
 
   const st = useRef({
     phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, promptT: 0, onsetT: 0,
@@ -802,7 +803,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     if (rackOpen) {
       if (st.current.phase !== 'idle') stopToIdle(false);
     } else {
-      setTunerInfo({ reading: null, inTune: false, positions: [] });
+      setSetupAudioBusy(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rackOpen]);
@@ -1425,7 +1426,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       </div>
 
       {rackOpen ? (
-        <Tuner embedded paused={syncStatus !== null} onReadingChange={setTunerInfo} />
+        <Tuner embedded paused={syncStatus !== null || setupAudioBusy} />
       ) : (
       <section className="module p-live-console">
         <header className="live-head">
@@ -1682,16 +1683,12 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       </section>
       )}
 
-      <div className="strip session-strip">
-        {rackOpen ? (
-          <Fretboard
-            tuning={tuning}
-            highlight={tunerInfo.positions}
-            colorAt={() => (tunerInfo.inTune ? '#3dff8a' : '#ffa63a')}
-            labels={!!tunerInfo.reading}
-            wide
-          />
-        ) : (
+      {rackOpen ? (
+        <div className="strip setup-strip">
+          <Settings onOpenPlacement={onOpenPlacement} onAudioBusyChange={setSetupAudioBusy} />
+        </div>
+      ) : (
+        <div className="strip session-strip">
           <Fretboard
             tuning={tuning}
             markers={sessionMarkers}
@@ -1700,8 +1697,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             animKey={isRunning ? `${idx}-${phase}` : undefined}
             wide
           />
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
