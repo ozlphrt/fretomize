@@ -50,7 +50,7 @@ interface FlatStep extends Step {
 
 interface LogEntry { seg: string; kind: StepKind | undefined; pass: boolean; reinforced?: boolean }
 
-export function Drill() {
+export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}) {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
   const free = settings.freeMode;
@@ -1220,14 +1220,6 @@ export function Drill() {
         aria-hidden={!rackOpen}
       >
         <section className="module p-session console-drawer">
-          <div className="drawer-program-bar">
-            <header>
-              <span>PROGRAM</span>
-              <button className="quit-key" tabIndex={rackOpen ? 0 : -1} onClick={() => settings.set({ rackOpen: false })}>HIDE ◂</button>
-            </header>
-            <TopLevelBar />
-          </div>
-
           <header className="metro-subhead">
             <span>SESSION</span>
             <div className="subhead-actions">
@@ -1274,6 +1266,14 @@ export function Drill() {
                 }}
               >
                 GATE {ROOM_GATES.find((g) => g.id === settings.roomGate)?.short ?? 'NORM'}
+              </button>
+              <button
+                type="button"
+                className="quit-key"
+                tabIndex={rackOpen ? 0 : -1}
+                onClick={() => settings.set({ rackOpen: false })}
+              >
+                HIDE ◂
               </button>
             </div>
           </header>
@@ -1418,7 +1418,7 @@ export function Drill() {
             <span
               className="live-title"
               onClick={() => settings.set({ rackOpen: !rackOpen })}
-              title="Toggle CONTROLS to switch program or level"
+              title="Toggle SESSION & METRONOME controls"
               style={{ cursor: 'pointer' }}
             >
               {activeLevel ? activeLevel.title.toUpperCase() : 'FRETOMIZE STAGE'}
@@ -1497,6 +1497,60 @@ export function Drill() {
 
         <div className="live-deck">
           <div className="live-left">
+            <div className="drawer-program-bar stage-program-bar">
+              <TopLevelBar />
+              {(() => {
+                const pl = settings.placement;
+                const nextTarget = pl
+                  ? !settings.progress[pl.recommendedLessonId]?.passed
+                    ? { group: 'lessons' as const, id: pl.recommendedLessonId, tag: 'LESSON' }
+                    : !settings.progress[pl.nextGateId]?.passed
+                      ? { group: 'trials' as const, id: pl.nextGateId, tag: 'GATE' }
+                      : { group: 'clinic' as const, id: pl.recommendedClinicId, tag: 'CLINIC' }
+                  : null;
+                const nextTitle = nextTarget ? (levels.find((l) => l.id === nextTarget.id)?.title ?? nextTarget.id) : '';
+                return pl && nextTarget ? (
+                  <div className="drawer-plan-pill" data-testid="drawer-plan-pill">
+                    <span className="dp-badge">PLAN · STG {pl.placedStage}</span>
+                    <button
+                      type="button"
+                      className="dp-jump"
+                      title={`Jump to recommended ${nextTarget.tag.toLowerCase()}: ${nextTitle}`}
+                      onClick={() => settings.set({ lastGroup: nextTarget.group, selectedLevelId: nextTarget.id })}
+                    >
+                      {nextTarget.tag}: {nextTitle} ▶
+                    </button>
+                    {onOpenPlacement && (
+                      <button
+                        type="button"
+                        className="dp-retake"
+                        title="Retake 2-minute placement skill check"
+                        onClick={() => {
+                          if (isRunning) stopToIdle();
+                          onOpenPlacement();
+                        }}
+                      >
+                        ↻
+                      </button>
+                    )}
+                  </div>
+                ) : onOpenPlacement ? (
+                  <div className="drawer-plan-pill empty" data-testid="drawer-plan-pill">
+                    <span className="dp-badge">NO PLAN YET</span>
+                    <button
+                      type="button"
+                      className="dp-jump"
+                      onClick={() => {
+                        if (isRunning) stopToIdle();
+                        onOpenPlacement();
+                      }}
+                    >
+                      TAKE 2-MIN SKILL CHECK ▶
+                    </button>
+                  </div>
+                ) : null;
+              })()}
+            </div>
             <div className={`crt hero with-meters ${isMicLive ? 'mic-live' : 'mic-dim'} ${crtVerdict}`}>
               <div className="crt-glass">
                 <div className="crt-top-bar">

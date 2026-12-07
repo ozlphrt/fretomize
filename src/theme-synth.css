@@ -9577,3 +9577,616 @@ button.top-lvl-screen {
   border-color: rgba(255, 90, 68, .44);
   background: rgba(120, 28, 18, .38);
 }
+
+
+/* ---------- Placement Skill Check Modal & MY PLAN Surfaces ---------- */
+.placement-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 920;
+  background: rgba(6, 7, 10, .78);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: .9rem;
+}
+
+.placement-modal {
+  width: min(44rem, 100%);
+  max-height: calc(100vh - 1.8rem);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  padding: .9rem 1.05rem 1rem !important;
+  box-shadow: 0 1.2rem 3rem rgba(0, 0, 0, .78), inset 0 1px 0 rgba(255, 255, 255, .1) !important;
+}
+
+.pm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  border-bottom: 1px solid rgba(255, 166, 58, .22);
+  padding-bottom: .45rem;
+}
+
+.pm-head-l {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-width: 0;
+}
+
+.pm-badge {
+  font-family: var(--mono);
+  font-size: .64rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+  color: #241200;
+  background: linear-gradient(180deg, #ffd180, #f09526);
+  padding: .2rem .5rem;
+  border-radius: .24rem;
+  flex: 0 0 auto;
+}
+
+.pm-title {
+  margin: 0;
+  font-family: var(--rounded);
+  font-size: .92rem;
+  font-weight: 800;
+  letter-spacing: .07em;
+  color: #f4e6cf;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pm-body {
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+}
+
+.pm-lead {
+  margin: 0;
+  font-size: .78rem;
+  line-height: 1.45;
+  color: #cfd3dd;
+}
+
+.pm-setup-grid {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+}
+
+.pm-field {
+  display: flex;
+  flex-direction: column;
+  gap: .28rem;
+}
+
+.pm-field select {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: .76rem;
+  padding: .42rem .55rem;
+  border-radius: .28rem;
+  border: 1px solid #353844;
+  background: #14161c;
+  color: #ffe2b3;
+}
+
+.pm-comfort-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .4rem;
+}
+
+.pm-comfort-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .14rem;
+  text-align: left;
+  padding: .45rem .55rem;
+  border-radius: .3rem;
+  border: 1px solid #353844;
+  background: rgba(18, 20, 26, .88);
+  color: #c6cbd6;
+  cursor: pointer;
+}
+
+.pm-comfort-btn b {
+  font-family: var(--rounded);
+  font-size: .74rem;
+  color: #f4ead6;
+}
+
+.pm-comfort-btn small {
+  font-size: .62rem;
+  color: #8f96a6;
+  line-height: 1.25;
+}
+
+.pm-comfort-btn.active {
+  border-color: #ffa63a;
+  background: linear-gradient(180deg, rgba(164, 88, 12, .42), rgba(92, 46, 8, .5));
+  box-shadow: 0 0 .5rem rgba(255, 166, 58, .22);
+}
+
+.pm-comfort-btn.active b {
+  color: #ffd38a;
+}
+
+.pm-error {
+  font-family: var(--mono);
+  font-size: .72rem;
+  color: #ff8b7d;
+  background: rgba(120, 24, 16, .35);
+  border: 1px solid rgba(255, 90, 68, .4);
+  padding: .4rem .55rem;
+  border-radius: .28rem;
+}
+
+.placement-ladder {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: .32rem;
+}
+
+.placement-stage-pip {
+  display: flex;
+  flex-direction: column;
+  gap: .08rem;
+  padding: .34rem .4rem;
+  border-radius: .28rem;
+  border: 1px solid #2e313c;
+  background: rgba(14, 16, 22, .75);
+  color: #7c8394;
+}
+
+.placement-stage-pip .pip-num {
+  font-family: var(--mono);
+  font-size: .64rem;
+  font-weight: 800;
+}
+
+.placement-stage-pip .pip-lbl {
+  font-size: .6rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.placement-stage-pip .pip-meta {
+  font-family: var(--mono);
+  font-size: .56rem;
+  opacity: .85;
+}
+
+.placement-stage-pip.cur,
+.placement-stage-pip.st-current {
+  border-color: #ffa63a;
+  background: rgba(138, 72, 10, .38);
+  color: #ffd285;
+}
+
+.placement-stage-pip.done,
+.placement-stage-pip.st-passed,
+.placement-stage-pip.st-credited {
+  border-color: rgba(61, 255, 138, .44);
+  background: rgba(20, 96, 48, .35);
+  color: #75ffa6;
+}
+
+.placement-crt {
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+  padding: .75rem .9rem;
+  border-radius: .42rem;
+  border: 1px solid #3c3123;
+  background: radial-gradient(ellipse at 50% 35%, #24190d 0%, #14110e 72%, #0d0d11 100%);
+  box-shadow: inset 0 .15rem .9rem rgba(0, 0, 0, .7);
+}
+
+.pm-crt-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: .68rem;
+  color: #f3ae52;
+}
+
+.pm-prompt-title {
+  font-family: var(--rounded);
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #ffe7bf;
+  letter-spacing: .02em;
+}
+
+.pm-prompt-sub {
+  font-family: var(--mono);
+  font-size: .72rem;
+  color: #b79c78;
+}
+
+.pm-live-row {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 1.65rem;
+}
+
+.pm-status-pill {
+  font-family: var(--mono);
+  font-size: .66rem;
+  font-weight: 700;
+  padding: .18rem .5rem;
+  border-radius: .24rem;
+  background: rgba(255, 166, 58, .16);
+  border: 1px solid rgba(255, 166, 58, .45);
+  color: #ffc878;
+}
+
+.pm-status-pill.collect {
+  background: rgba(61, 255, 138, .16);
+  border-color: rgba(61, 255, 138, .5);
+  color: #7effad;
+}
+
+.pm-noise-note {
+  font-size: .68rem;
+  color: #f2be6b;
+}
+
+.pm-feedback {
+  font-family: var(--mono);
+  font-size: .78rem;
+  font-weight: 700;
+  padding: .26rem .5rem;
+  border-radius: .26rem;
+}
+
+.pm-feedback.good {
+  color: #7bffab;
+  background: rgba(20, 96, 48, .42);
+  border: 1px solid rgba(61, 255, 138, .44);
+}
+
+.pm-feedback.bad {
+  color: #ff998a;
+  background: rgba(120, 28, 18, .42);
+  border: 1px solid rgba(255, 90, 68, .44);
+}
+
+.pm-meters {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  margin-top: .15rem;
+}
+
+.pm-timer-track {
+  height: .34rem;
+  border-radius: .2rem;
+  background: rgba(255, 255, 255, .08);
+  overflow: hidden;
+}
+
+.pm-timer-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff7630, #ffbf56);
+  transition: width 80ms linear;
+}
+
+.pm-result-hero {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding: .55rem .7rem;
+  border-radius: .35rem;
+  border: 1px solid rgba(255, 166, 58, .35);
+  background: rgba(34, 24, 14, .75);
+}
+
+.pm-placed-pill {
+  font-family: var(--mono);
+  font-size: .76rem;
+  font-weight: 900;
+  color: #241200;
+  background: linear-gradient(180deg, #ffd180, #f09526);
+  padding: .34rem .62rem;
+  border-radius: .28rem;
+  flex: 0 0 auto;
+}
+
+.pm-result-headline {
+  font-family: var(--rounded);
+  font-size: .88rem;
+  font-weight: 800;
+  color: #ffe2b3;
+}
+
+.pm-result-summary {
+  font-size: .72rem;
+  color: #c9ced8;
+  margin-top: .12rem;
+}
+
+.placement-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .45rem;
+}
+
+.placement-plan-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .16rem;
+  text-align: left;
+  padding: .52rem .6rem;
+  border-radius: .32rem;
+  border: 1px solid #353844;
+  background: rgba(16, 18, 24, .92);
+  color: #d7dce6;
+  cursor: pointer;
+}
+
+.placement-plan-card:hover {
+  border-color: #ffa63a;
+}
+
+.ppc-tag {
+  font-family: var(--mono);
+  font-size: .58rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+  color: #ffa83a;
+}
+
+.placement-plan-card b {
+  font-size: .76rem;
+  color: #f6ede0;
+}
+
+.placement-plan-card small {
+  font-size: .62rem;
+  color: #9aa2b2;
+}
+
+.pm-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  padding-top: .2rem;
+}
+
+/* Controls drawer inline MY PLAN pill */
+.drawer-plan-pill {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  margin-top: .3rem;
+  padding: .2rem .34rem;
+  border-radius: .28rem;
+  border: 1px solid rgba(255, 166, 58, .3);
+  background: rgba(26, 20, 14, .75);
+}
+
+.dp-badge {
+  font-family: var(--mono);
+  font-size: .58rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  color: #ffc570;
+  flex: 0 0 auto;
+}
+
+.dp-jump,
+.module .stage-program-bar button.dp-jump {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #f4e6cf !important;
+  font-family: var(--mono);
+  font-size: .62rem !important;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  padding: .08rem .2rem !important;
+}
+
+.dp-jump:hover,
+.module .stage-program-bar button.dp-jump:hover {
+  color: #ffb84d !important;
+}
+
+.dp-retake,
+.module .stage-program-bar button.dp-retake {
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, .07) !important;
+  border: 1px solid #3c404e !important;
+  box-shadow: none !important;
+  border-radius: .22rem !important;
+  color: #d6dbe6 !important;
+  font-size: .68rem !important;
+  line-height: 1;
+  padding: .16rem .34rem !important;
+  cursor: pointer;
+}
+
+.dp-retake:hover,
+.module .stage-program-bar button.dp-retake:hover {
+  border-color: #ffa63a !important;
+  color: #ffd285 !important;
+}
+
+/* MAP MY PLAN strip */
+.map-plan-strip {
+  display: flex;
+  flex-direction: column;
+  gap: .32rem;
+  padding: .42rem .52rem;
+  margin-bottom: .35rem;
+  border-radius: .32rem;
+  border: 1px solid rgba(255, 166, 58, .34);
+  background: rgba(34, 24, 14, .65);
+}
+
+.map-plan-head {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
+}
+
+.mp-stage {
+  font-family: var(--mono);
+  font-size: .62rem;
+  font-weight: 900;
+  color: #241200;
+  background: linear-gradient(180deg, #ffd180, #f09526);
+  padding: .14rem .42rem;
+  border-radius: .22rem;
+  flex: 0 0 auto;
+}
+
+.mp-sub {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: .68rem;
+  color: #dfd6c7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-retake {
+  flex: 0 0 auto;
+}
+
+.map-plan-btns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .32rem;
+}
+
+.mp-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  padding: .26rem .42rem;
+  border-radius: .26rem;
+  border: 1px solid #3a3d49;
+  background: rgba(14, 16, 22, .85);
+  color: #f3eadc;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.mp-btn:hover {
+  border-color: #ffa63a;
+}
+
+.mp-btn span {
+  font-family: var(--mono);
+  font-size: .54rem;
+  font-weight: 800;
+  color: #ffa940;
+  letter-spacing: .06em;
+}
+
+.mp-btn b {
+  font-size: .66rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.map-plan-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .36rem .5rem;
+  margin-bottom: .35rem;
+  border-radius: .3rem;
+  border: 1px dashed rgba(255, 166, 58, .35);
+  background: rgba(24, 19, 13, .55);
+  font-size: .7rem;
+  color: #d6c8b2;
+}
+
+@media (max-width: 720px) {
+  .pm-comfort-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .placement-ladder { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .placement-plan-grid, .map-plan-btns { grid-template-columns: 1fr; }
+}
+
+/* Stage Program Bar mounted cleanly above the main CRT note display */
+.module.p-live-console {
+  position: relative;
+  z-index: 25;
+}
+
+.live-left {
+  gap: .42rem;
+  min-height: 0;
+}
+
+.live-left .stage-program-bar {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 40;
+  padding: 0;
+  border-bottom: 0;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: .3rem;
+}
+
+.live-left .stage-program-bar .top-levels {
+  gap: .26rem !important;
+}
+
+.live-left .stage-program-bar .drawer-plan-pill {
+  margin-top: 0;
+}
+
+.live-left .crt.hero {
+  min-height: 8.6rem;
+}
+
+.rack.main-console.with-drawer .live-left .crt.hero {
+  min-height: 8.2rem;
+}
+
+.stage-program-bar .lvl-dropdown {
+  min-width: 100%;
+  width: max(100%, 23rem);
+  max-height: min(21rem, 54vh);
+  left: 0;
+  right: auto;
+  z-index: 80;
+}
+
+.console-drawer .metro-subhead .quit-key {
+  padding: .14rem .42rem !important;
+  font-size: .58rem !important;
+}

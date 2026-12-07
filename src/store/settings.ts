@@ -5,6 +5,7 @@ import { getTuning } from '../music/fretboard';
 import type { SoundKit } from '../audio/sfx';
 import type { MetSound } from '../audio/metronome';
 import type { RoomGate } from '../audio/roomFilter';
+import type { PlacementPlan } from '../drill/placement';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -13,6 +14,7 @@ const tpKey = (userId: string, tuningId: string) => `${userId}::${tuningId}`;
 export interface LevelProgress {
   best: number; // best pass-rate 0..1
   passed: boolean;
+  placed?: boolean;
 }
 
 export interface UserProfile {
@@ -80,8 +82,16 @@ interface SettingsState {
   tuningProgress: Record<string, Record<string, LevelProgress>>;
   /** Active user + tuning level progress */
   progress: Record<string, LevelProgress>;
-  set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress'>>) => void;
+  /** Skill check placement plans isolated per `${userId}::${tuningId}` */
+  tuningPlacement: Record<string, PlacementPlan | null>;
+  /** Active user + tuning placement plan */
+  placement: PlacementPlan | null;
+  /** First-launch placement prompt dismissed per `${userId}::${tuningId}` */
+  placementDismissed: Record<string, boolean>;
+  set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress' | 'applyPlacement' | 'dismissPlacement'>>) => void;
   recordLevel: (id: string, passRate: number, threshold?: number) => void;
+  applyPlacement: (plan: PlacementPlan) => void;
+  dismissPlacement: () => void;
   createUser: (name: string) => UserProfile | null;
   switchUser: (id: string) => void;
   deleteUser: (id: string) => string;
@@ -129,17 +139,26 @@ export const useSettings = create<SettingsState>()(
       userProgress: {},
       tuningProgress: {},
       progress: {},
+      tuningPlacement: {},
+      placement: null,
+      placementDismissed: {},
       set: (p) => {
         const s = get();
         if (p.tuningId !== undefined && p.tuningId !== s.tuningId) {
           const nextTuning = getTuning(p.tuningId);
-          const nextMap = { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: s.progress };
-          const loaded = nextMap[tpKey(s.activeUserId, p.tuningId)] ?? {};
+          const curKey = tpKey(s.activeUserId, s.tuningId);
+          const nextKey = tpKey(s.activeUserId, p.tuningId);
+          const nextMap = { ...s.tuningProgress, [curKey]: s.progress };
+          const nextPlacements = { ...s.tuningPlacement, [curKey]: s.placement };
+          const loaded = nextMap[nextKey] ?? {};
+          const loadedPlacement = nextPlacements[nextKey] ?? null;
           const focus = p.stringFocus !== undefined ? p.stringFocus : s.stringFocus;
           set({
             ...p,
             tuningProgress: nextMap,
             progress: loaded,
+            tuningPlacement: nextPlacements,
+            placement: loadedPlacement,
             selectedLevelId: p.selectedLevelId ?? '',
             stringFocus: focus >= nextTuning.strings.length ? -1 : focus,
           });
@@ -152,11 +171,44 @@ export const useSettings = create<SettingsState>()(
         const prev = s.progress[id];
         const best = Math.max(prev?.best ?? 0, passRate);
         const passed = !!prev?.passed || passRate >= threshold;
-        const nextProg = { ...s.progress, [id]: { best, passed } };
+        const nextProg = {
+          ...s.progress,
+          [id]: { best, passed, ...(passed && prev?.placed && passRate >= threshold ? {} : prev?.placed ? { placed: true } : {}) },
+        };
         set({
           progress: nextProg,
           userProgress: { ...s.userProgress, [s.activeUserId]: nextProg },
           tuningProgress: { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: nextProg },
+        });
+      },
+      applyPlacement: (plan) => {
+        const s = get();
+        const key = tpKey(s.activeUserId, s.tuningId);
+        const nextProg: Record<string, LevelProgress> = { ...s.progress };
+        for (const gateId of plan.unlockedGates) {
+          const prev = nextProg[gateId];
+          nextProg[gateId] = {
+            best: Math.max(prev?.best ?? 0, PASS_RATE_TO_UNLOCK),
+            passed: true,
+            placed: prev?.passed && !prev?.placed ? undefined : true,
+          };
+        }
+        set({
+          progress: nextProg,
+          userProgress: { ...s.userProgress, [s.activeUserId]: nextProg },
+          tuningProgress: { ...s.tuningProgress, [key]: nextProg },
+          placement: plan,
+          tuningPlacement: { ...s.tuningPlacement, [key]: plan },
+          placementDismissed: { ...s.placementDismissed, [key]: true },
+          lastGroup: 'lessons',
+          selectedLevelId: plan.recommendedLessonId,
+        });
+      },
+      dismissPlacement: () => {
+        const s = get();
+        const key = tpKey(s.activeUserId, s.tuningId);
+        set({
+          placementDismissed: { ...s.placementDismissed, [key]: true },
         });
       },
       createUser: (rawName: string) => {
@@ -164,15 +216,20 @@ export const useSettings = create<SettingsState>()(
         if (!clean) return null;
         const s = get();
         const savedMap = { ...s.userProgress, [s.activeUserId]: s.progress };
-        const savedTp = { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: s.progress };
+        const curKey = tpKey(s.activeUserId, s.tuningId);
+        const savedTp = { ...s.tuningProgress, [curKey]: s.progress };
+        const savedPl = { ...s.tuningPlacement, [curKey]: s.placement };
         const existing = s.users.find((u) => u.name.toLowerCase() === clean.toLowerCase());
         if (existing) {
-          const nextProg = savedTp[tpKey(existing.id, s.tuningId)] ?? savedMap[existing.id] ?? {};
+          const exKey = tpKey(existing.id, s.tuningId);
+          const nextProg = savedTp[exKey] ?? savedMap[existing.id] ?? {};
           set({
             userProgress: savedMap,
             tuningProgress: savedTp,
+            tuningPlacement: savedPl,
             activeUserId: existing.id,
             progress: nextProg,
+            placement: savedPl[exKey] ?? null,
             selectedLevelId: '',
           });
           return existing;
@@ -182,12 +239,15 @@ export const useSettings = create<SettingsState>()(
           name: clean,
           createdAt: Date.now(),
         };
+        const profKey = tpKey(profile.id, s.tuningId);
         set({
           users: [...s.users, profile],
           userProgress: { ...savedMap, [profile.id]: {} },
-          tuningProgress: { ...savedTp, [tpKey(profile.id, s.tuningId)]: {} },
+          tuningProgress: { ...savedTp, [profKey]: {} },
+          tuningPlacement: { ...savedPl, [profKey]: null },
           activeUserId: profile.id,
           progress: {},
+          placement: null,
           selectedLevelId: '',
         });
         return profile;
@@ -196,12 +256,17 @@ export const useSettings = create<SettingsState>()(
         const s = get();
         if (!s.users.some((u) => u.id === id)) return;
         const savedMap = { ...s.userProgress, [s.activeUserId]: s.progress };
-        const savedTp = { ...s.tuningProgress, [tpKey(s.activeUserId, s.tuningId)]: s.progress };
+        const curKey = tpKey(s.activeUserId, s.tuningId);
+        const savedTp = { ...s.tuningProgress, [curKey]: s.progress };
+        const savedPl = { ...s.tuningPlacement, [curKey]: s.placement };
+        const nextKey = tpKey(id, s.tuningId);
         set({
           userProgress: savedMap,
           tuningProgress: savedTp,
+          tuningPlacement: savedPl,
           activeUserId: id,
-          progress: savedTp[tpKey(id, s.tuningId)] ?? savedMap[id] ?? {},
+          progress: savedTp[nextKey] ?? savedMap[id] ?? {},
+          placement: savedPl[nextKey] ?? null,
           selectedLevelId: '',
         });
       },
@@ -214,6 +279,14 @@ export const useSettings = create<SettingsState>()(
         for (const [k, v] of Object.entries(s.tuningProgress)) {
           if (!k.startsWith(`${id}::`)) nextTp[k] = v;
         }
+        const nextPl: Record<string, PlacementPlan | null> = {};
+        for (const [k, v] of Object.entries(s.tuningPlacement)) {
+          if (!k.startsWith(`${id}::`)) nextPl[k] = v;
+        }
+        const nextDismissed: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(s.placementDismissed)) {
+          if (!k.startsWith(`${id}::`)) nextDismissed[k] = v;
+        }
         if (remaining.length === 0) {
           const fresh: UserProfile = { id: 'default', name: 'Player 1', createdAt: Date.now() };
           set({
@@ -222,17 +295,24 @@ export const useSettings = create<SettingsState>()(
             userProgress: {},
             tuningProgress: {},
             progress: {},
+            tuningPlacement: {},
+            placement: null,
+            placementDismissed: {},
             selectedLevelId: '',
           });
           return fresh.id;
         }
         const nextActive = s.activeUserId === id ? remaining[0].id : s.activeUserId;
+        const nextKey = tpKey(nextActive, s.tuningId);
         set({
           users: remaining,
           activeUserId: nextActive,
           userProgress: nextMap,
           tuningProgress: nextTp,
-          progress: nextTp[tpKey(nextActive, s.tuningId)] ?? nextMap[nextActive] ?? {},
+          progress: nextTp[nextKey] ?? nextMap[nextActive] ?? {},
+          tuningPlacement: nextPl,
+          placement: nextPl[nextKey] ?? null,
+          placementDismissed: nextDismissed,
           selectedLevelId: '',
         });
         return nextActive;
@@ -243,10 +323,21 @@ export const useSettings = create<SettingsState>()(
         for (const k of Object.keys(nextTp)) {
           if (k.startsWith(`${s.activeUserId}::`)) nextTp[k] = {};
         }
+        const nextPl = { ...s.tuningPlacement };
+        for (const k of Object.keys(nextPl)) {
+          if (k.startsWith(`${s.activeUserId}::`)) delete nextPl[k];
+        }
+        const nextDismissed = { ...s.placementDismissed };
+        for (const k of Object.keys(nextDismissed)) {
+          if (k.startsWith(`${s.activeUserId}::`)) delete nextDismissed[k];
+        }
         set({
           progress: {},
           userProgress: { ...s.userProgress, [s.activeUserId]: {} },
           tuningProgress: nextTp,
+          placement: null,
+          tuningPlacement: nextPl,
+          placementDismissed: nextDismissed,
           selectedLevelId: '',
         });
       },
@@ -279,6 +370,8 @@ export const useSettings = create<SettingsState>()(
                 : rawGroup === 'lessons' || rawGroup === 'trials' || rawGroup === 'clinic'
                   ? rawGroup
                   : 'lessons';
+        const tuningPlacement = { ...(p.tuningPlacement ?? {}) };
+        const placementDismissed = { ...(p.placementDismissed ?? {}) };
         return {
           ...current,
           ...p,
@@ -291,6 +384,9 @@ export const useSettings = create<SettingsState>()(
           userProgress,
           tuningProgress,
           progress: tuningProgress[key] ?? {},
+          tuningPlacement,
+          placement: tuningPlacement[key] ?? null,
+          placementDismissed,
         };
       },
     },

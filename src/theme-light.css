@@ -1476,3 +1476,136 @@ html[data-theme="light"] .pattern-pill.st-fail {
   border-color: #d47a70;
   background: #f2dcd9;
 }
+
+
+/* ---------- Placement Skill Check Modal & MY PLAN Surfaces (Light Theme) ---------- */
+html[data-theme="light"] .placement-backdrop {
+  background: rgba(34, 30, 24, .54);
+}
+
+html[data-theme="light"] .pm-head {
+  border-bottom-color: #c8beae;
+}
+
+html[data-theme="light"] .pm-title {
+  color: #1f1b16;
+}
+
+html[data-theme="light"] .pm-lead,
+html[data-theme="light"] .pm-result-summary {
+  color: #46423c;
+}
+
+html[data-theme="light"] .pm-field select {
+  background: #f6f2ea;
+  border-color: #b5ae9f;
+  color: #241f18;
+}
+
+html[data-theme="light"] .pm-comfort-btn,
+html[data-theme="light"] .placement-plan-card,
+html[data-theme="light"] .module .placement-plan-card,
+html[data-theme="light"] .mp-btn,
+html[data-theme="light"] .module .mp-btn {
+  background: #ede8df !important;
+  border-color: #bdb6a8 !important;
+  box-shadow: none !important;
+  color: #26221c !important;
+}
+
+html[data-theme="light"] .pm-comfort-btn b,
+html[data-theme="light"] .placement-plan-card b,
+html[data-theme="light"] .mp-btn b {
+  color: #1c1914;
+}
+
+html[data-theme="light"] .pm-comfort-btn small,
+html[data-theme="light"] .placement-plan-card small {
+  color: #5c564d;
+}
+
+html[data-theme="light"] .pm-comfort-btn.active {
+  background: #f6e2be;
+  border-color: #c96a08;
+}
+
+html[data-theme="light"] .pm-comfort-btn.active b,
+html[data-theme="light"] .ppc-tag,
+html[data-theme="light"] .mp-btn span {
+  color: #8c3d00;
+}
+
+html[data-theme="light"] .placement-stage-pip {
+  background: #e9e4da;
+  border-color: #bfb8aa;
+  color: #5e5950;
+}
+
+html[data-theme="light"] .placement-stage-pip.cur,
+html[data-theme="light"] .placement-stage-pip.st-current {
+  background: #f5e2c2;
+  border-color: #c26a0a;
+  color: #7d3600;
+}
+
+html[data-theme="light"] .placement-stage-pip.done,
+html[data-theme="light"] .placement-stage-pip.st-passed,
+html[data-theme="light"] .placement-stage-pip.st-credited {
+  background: #d3ecd9;
+  border-color: #4aa36c;
+  color: #085c2d;
+}
+
+html[data-theme="light"] .placement-crt {
+  background: radial-gradient(ellipse at 50% 35%, #f5ebd8 0%, #e8d9bc 76%, #d9c5a0 100%);
+  border-color: #b49c74;
+  box-shadow: inset 0 .14rem .8rem rgba(84, 52, 14, .18);
+}
+
+html[data-theme="light"] .pm-crt-top,
+html[data-theme="light"] .pm-prompt-sub {
+  color: #704008;
+}
+
+html[data-theme="light"] .pm-prompt-title {
+  color: #2d1800;
+}
+
+html[data-theme="light"] .pm-result-hero,
+html[data-theme="light"] .map-plan-strip,
+html[data-theme="light"] .map-plan-cta,
+html[data-theme="light"] .drawer-plan-pill {
+  background: #ede4d2;
+  border-color: #caa46a;
+}
+
+html[data-theme="light"] .pm-result-headline,
+html[data-theme="light"] .dp-jump,
+html[data-theme="light"] .module .stage-program-bar button.dp-jump,
+html[data-theme="light"] .mp-sub,
+html[data-theme="light"] .map-plan-cta {
+  color: #2a2115 !important;
+}
+
+html[data-theme="light"] .module .stage-program-bar button.dp-jump {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="light"] .dp-badge {
+  color: #8c3d00;
+}
+
+html[data-theme="light"] .dp-retake,
+html[data-theme="light"] .module .stage-program-bar button.dp-retake {
+  background: #e1dbd0 !important;
+  border-color: #b0a899 !important;
+  box-shadow: none !important;
+  color: #2e2a24 !important;
+}
+
+html[data-theme="light"] .live-left .stage-program-bar {
+  background: transparent;
+  border-bottom: 0;
+}

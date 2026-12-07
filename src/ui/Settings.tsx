@@ -30,7 +30,7 @@ const VOICE_SAMPLES = [
   'E, low E, fret 12',
 ];
 
-export function Settings() {
+export function Settings({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}) {
   const s = useSettings();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>(() => listEnglishVoices());
@@ -453,6 +453,20 @@ export function Settings() {
           >
             {cal === 'sync' ? 'STOP SYNC ■' : 'SYNC BEAT ▶'}
           </button>
+          {onOpenPlacement && (
+            <button
+              type="button"
+              className="hw-action cream"
+              data-setup-placement
+              onClick={() => {
+                syncAbortRef.current?.abort();
+                void engine.stop();
+                onOpenPlacement();
+              }}
+            >
+              {s.placement ? 'RETAKE SKILL CHECK ▶' : 'SKILL CHECK ▶'}
+            </button>
+          )}
           <button type="button" className="hw-action cream" onClick={() => void exportBackup()}>
             EXPORT BACKUP
           </button>

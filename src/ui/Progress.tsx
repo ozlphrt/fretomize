@@ -45,7 +45,10 @@ function weakColor(c: Cell | undefined, now: number): string {
   return '#22b862';
 }
 
-export function Progress({ onOpenPlayer }: { onOpenPlayer?: () => void } = {}) {
+export function Progress({
+  onOpenPlayer,
+  onOpenPlacement,
+}: { onOpenPlayer?: () => void; onOpenPlacement?: () => void } = {}) {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
   const [cells, setCells] = useState<Record<string, Cell>>({});
@@ -478,8 +481,52 @@ export function Progress({ onOpenPlayer }: { onOpenPlayer?: () => void } = {}) {
             <span>COACH INSIGHTS</span>
             <button className="head-key amber" onClick={launchWeakestDrill}>TRAIN WEAKEST ▶</button>
           </header>
+          {(() => {
+            const pl = settings.placement;
+            const allLevels = getLevels(tuning.strings.length);
+            const titleOf = (id: string) => allLevels.find((l) => l.id === id)?.title ?? id;
+            const jumpPlan = (grp: 'lessons' | 'trials' | 'clinic', id: string) => {
+              setSelectedPos(null);
+              settings.set({ lastGroup: grp, selectedLevelId: id });
+              onOpenPlayer?.();
+            };
+            return pl ? (
+              <div className="map-plan-strip" data-testid="map-plan-strip">
+                <div className="map-plan-head">
+                  <span className="mp-stage">MY PLAN · STAGE {pl.placedStage}</span>
+                  <span className="mp-sub">{pl.weakSummary}</span>
+                  {onOpenPlacement && (
+                    <button type="button" className="head-key neutral mp-retake" onClick={onOpenPlacement}>
+                      RETAKE
+                    </button>
+                  )}
+                </div>
+                <div className="map-plan-btns">
+                  <button type="button" className="mp-btn" onClick={() => jumpPlan('lessons', pl.recommendedLessonId)}>
+                    <span>LESSON</span>
+                    <b>{titleOf(pl.recommendedLessonId)}</b>
+                  </button>
+                  <button type="button" className="mp-btn" onClick={() => jumpPlan('clinic', pl.recommendedClinicId)}>
+                    <span>CLINIC</span>
+                    <b>{titleOf(pl.recommendedClinicId)}</b>
+                  </button>
+                  <button type="button" className="mp-btn" onClick={() => jumpPlan('trials', pl.nextGateId)}>
+                    <span>NEXT GATE</span>
+                    <b>{titleOf(pl.nextGateId)}</b>
+                  </button>
+                </div>
+              </div>
+            ) : onOpenPlacement ? (
+              <div className="map-plan-cta" data-testid="map-plan-cta">
+                <span>New or rusty? Run a 2-minute Skill Check to unlock your stage &amp; roadmap.</span>
+                <button type="button" className="head-key amber" onClick={onOpenPlacement}>
+                  SKILL CHECK ▶
+                </button>
+              </div>
+            ) : null;
+          })()}
           <div className="map-insights-list">
-            {insights.slice(0, 3).map((ins, i) => (
+            {insights.slice(0, settings.placement ? 2 : 3).map((ins, i) => (
               <div key={i} className={`map-insight-row ${ins.tone}`}>
                 <span className="ins-tag">{ins.tag}</span>
                 <span className="ins-text">{ins.text}</span>

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { db } from './store/db';
 import { useSettings } from './store/settings';
 import { Tuner } from './ui/Tuner';
 import { Drill } from './ui/Drill';
 import { Jam } from './ui/Jam';
+import { PlacementModal } from './ui/PlacementModal';
 import { Settings } from './ui/Settings';
 import { Progress } from './ui/Progress';
 import './App.css';
@@ -13,8 +15,39 @@ type ModalId = 'jam' | 'tuner' | 'progress' | 'settings' | null;
 
 export default function App() {
   const [modal, setModal] = useState<ModalId>(null);
+  const [placementOpen, setPlacementOpen] = useState<'welcome' | 'start' | null>(null);
   const rackOpen = useSettings((s) => s.rackOpen);
   const theme = useSettings((s) => s.theme);
+  const activeUserId = useSettings((s) => s.activeUserId);
+  const tuningId = useSettings((s) => s.tuningId);
+  const placement = useSettings((s) => s.placement);
+  const placementDismissed = useSettings((s) => s.placementDismissed);
+  const progress = useSettings((s) => s.progress);
+
+  useEffect(() => {
+    const key = `${activeUserId}::${tuningId}`;
+    if (placement || placementDismissed[key] || Object.keys(progress).length > 0) return;
+    let alive = true;
+    void db.attempts
+      .where('tuningId')
+      .equals(tuningId)
+      .count()
+      .then((n) => {
+        if (alive && n === 0) {
+          setPlacementOpen((cur) => cur ?? 'welcome');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [activeUserId, tuningId, placement, placementDismissed, progress]);
+
+  function launchFromPlan(group: 'lessons' | 'trials' | 'clinic', levelId: string) {
+    setPlacementOpen(null);
+    setModal(null);
+    useSettings.getState().set({ lastGroup: group, selectedLevelId: levelId, rackOpen: false });
+  }
 
   const toggleTheme = () => {
     useSettings.getState().set({ theme: theme === 'dark' ? 'light' : 'dark' });
@@ -176,15 +209,31 @@ export default function App() {
       </header>
 
       {modal === null ? (
-        <Drill />
+        <Drill onOpenPlacement={() => setPlacementOpen('start')} />
       ) : modal === 'jam' ? (
         <Jam key="j" />
       ) : modal === 'tuner' ? (
         <Tuner key="t" />
       ) : modal === 'progress' ? (
-        <Progress key="p" onOpenPlayer={openPlayer} />
+        <Progress
+          key="p"
+          onOpenPlayer={openPlayer}
+          onOpenPlacement={() => setPlacementOpen('start')}
+        />
       ) : (
-        <Settings key="s" />
+        <Settings key="s" onOpenPlacement={() => setPlacementOpen('start')} />
+      )}
+
+      {placementOpen !== null && (
+        <PlacementModal
+          mode={placementOpen}
+          onClose={() => setPlacementOpen(null)}
+          onLaunchPlan={launchFromPlan}
+          onOpenMap={() => {
+            setPlacementOpen(null);
+            setModal('progress');
+          }}
+        />
       )}
     </main>
   );
