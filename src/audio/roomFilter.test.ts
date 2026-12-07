@@ -164,4 +164,27 @@ describe('roomFilter — speech vs plucked-note rejection', () => {
       }),
     ).toEqual({ reject: false });
   });
+
+  it('rejects brief percussive drum/speaker bleed under ~120ms as unpitched', () => {
+    const shortKickBleed: ScoreFrame[] = [
+      { t: t0, freq: null, clarity: 0.2, rms: 0.08 },
+      { t: t0 + 70, freq: 82.4, clarity: 0.85, rms: 0.06 },
+      { t: t0 + 82, freq: 82.4, clarity: 0.85, rms: 0.055 },
+      { t: t0 + 94, freq: 82.4, clarity: 0.84, rms: 0.05 },
+      { t: t0 + 106, freq: 82.4, clarity: 0.83, rms: 0.04 },
+      { t: t0 + 118, freq: 82.4, clarity: 0.82, rms: 0.03 },
+    ];
+    for (const gate of ['normal', 'noisy'] as const) {
+      expect(
+        classifyRoomNoise({
+          frames: shortKickBleed,
+          onsetT: t0,
+          a4: 440,
+          midiRange: [28, 55],
+          mode: 'bass',
+          roomGate: gate,
+        }),
+      ).toEqual({ reject: true, reason: 'unpitched' });
+    }
+  });
 });

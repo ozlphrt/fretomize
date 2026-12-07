@@ -1,4 +1,8 @@
+import { hasDrumSamplesReady, playDrumSample, preloadDrumKit, type DrumPiece } from './drumSamples';
+
 export type SoundKit = 'studio' | 'guitar' | 'wood' | 'bass' | 'synth' | 'drums';
+
+const SFX_DRUM_PIECES: readonly DrumPiece[] = ['kick', 'snare', 'tom', 'hat-closed', 'hat-soft', 'crash', 'ride', 'splash'];
 
 export const SOUND_KITS: { id: SoundKit; label: string }[] = [
   { id: 'studio', label: 'Warm Rhodes' },
@@ -426,16 +430,30 @@ function playVoice(
 }
 
 /** Invoke Web Audio playback safely, resuming a suspended AudioContext before scheduling. */
-function withAudio(fn: (ctx: AudioContext, bus: GainNode) => void): void {
+function withAudio(fn: (ctx: AudioContext, bus: GainNode) => void, preloadDrums = false): void {
   const au = getAudio();
   if (!au) return;
+  const run = () => {
+    if (
+      preloadDrums &&
+      !hasDrumSamplesReady(au.ctx, SFX_DRUM_PIECES) &&
+      typeof fetch === 'function' &&
+      typeof au.ctx.decodeAudioData === 'function'
+    ) {
+      void preloadDrumKit(au.ctx, SFX_DRUM_PIECES).then(() => {
+        if (au.ctx.state === 'running') fn(au.ctx, au.bus);
+      });
+      return;
+    }
+    fn(au.ctx, au.bus);
+  };
   if (au.ctx.state === 'suspended') {
     void au.ctx.resume().then(() => {
-      if (au.ctx.state === 'running') fn(au.ctx, au.bus);
+      if (au.ctx.state === 'running') run();
     }).catch(() => {});
     return;
   }
-  fn(au.ctx, au.bus);
+  run();
 }
 
 /** Play a warm plucked reference bass/guitar string during mic-muted intro prep. */
@@ -457,6 +475,17 @@ export function playHit(perfect: boolean, kit: SoundKit = 'studio'): void {
     const t = ctx.currentTime + 0.008;
 
     if (kit === 'drums') {
+      if (hasDrumSamplesReady(ctx, ['kick', 'crash', 'splash'])) {
+        if (perfect) {
+          playDrumSample(ctx, bus, 'kick', t, 0.56);
+          playDrumSample(ctx, bus, 'kick', t + 0.1, 0.72);
+          playDrumSample(ctx, bus, 'crash', t + 0.1, 0.42, { maxDur: 0.72, fadeMs: 140 });
+        } else {
+          playDrumSample(ctx, bus, 'kick', t, 0.68);
+          playDrumSample(ctx, bus, 'splash', t + 0.015, 0.42, { maxDur: 0.48, fadeMs: 110 });
+        }
+        return;
+      }
       if (perfect) {
         playKick(ctx, bus, t, 0.24, 132, 48, 0.16);
         playKick(ctx, bus, t + 0.095, 0.34, 148, 46, 0.26);
@@ -480,7 +509,7 @@ export function playHit(perfect: boolean, kit: SoundKit = 'studio'): void {
     // Cmaj7 / Cmaj9 lush rolled voicing
     const notes = perfect ? [261.63, 329.63, 392.0, 493.88, 587.33] : [261.63, 329.63, 392.0, 493.88];
     notes.forEach((f, i) => playVoice(ctx, bus, f, t + i * 0.032, 0.36, 0.15, kit));
-  });
+  }, kit === 'drums');
 }
 
 /** Distinct descending two-tone damped thud on an off-target or missed step. */
@@ -488,6 +517,12 @@ export function playMiss(kit: SoundKit = 'studio'): void {
   withAudio((ctx, bus) => {
     const t = ctx.currentTime + 0.008;
     if (kit === 'drums') {
+      if (hasDrumSamplesReady(ctx, ['tom', 'hat-closed'])) {
+        playDrumSample(ctx, bus, 'hat-closed', t, 0.26, { maxDur: 0.08, fadeMs: 25 });
+        playDrumSample(ctx, bus, 'tom', t, 0.48, { maxDur: 0.19, fadeMs: 45, playbackRate: 1.05 });
+        playDrumSample(ctx, bus, 'tom', t + 0.09, 0.54, { maxDur: 0.24, fadeMs: 60, playbackRate: 0.84 });
+        return;
+      }
       playDrumTom(ctx, bus, t, 130, 78, 0.22, 0.17);
       playDrumTom(ctx, bus, t + 0.085, 102, 62, 0.24, 0.21);
       playCymbal(ctx, bus, t, 0.08, 0.055, 7600);
@@ -497,7 +532,7 @@ export function playMiss(kit: SoundKit = 'studio'): void {
     const f2 = kit === 'bass' ? 82.41 : 164.81;
     playVoice(ctx, bus, f1, t, 0.16, 0.16, kit);
     playVoice(ctx, bus, f2, t + 0.078, 0.21, 0.16, kit);
-  });
+  }, kit === 'drums');
 }
 
 /** Musical chime signaling adaptive metronome promotion ('groove') or calm step-back ('focus'). */
@@ -505,6 +540,18 @@ export function playStageChange(stage: 'groove' | 'focus', kit: SoundKit = 'stud
   withAudio((ctx, bus) => {
     const t = ctx.currentTime + 0.01;
     if (kit === 'drums') {
+      if (hasDrumSamplesReady(ctx, ['kick', 'hat-soft', 'crash', 'ride'])) {
+        if (stage === 'groove') {
+          playDrumSample(ctx, bus, 'kick', t, 0.62);
+          playDrumSample(ctx, bus, 'hat-soft', t + 0.075, 0.34);
+          playDrumSample(ctx, bus, 'kick', t + 0.15, 0.72);
+          playDrumSample(ctx, bus, 'crash', t + 0.15, 0.44, { maxDur: 0.76, fadeMs: 140 });
+        } else {
+          playDrumSample(ctx, bus, 'ride', t, 0.38, { maxDur: 0.38, fadeMs: 90 });
+          playDrumSample(ctx, bus, 'kick', t + 0.1, 0.56);
+        }
+        return;
+      }
       if (stage === 'groove') {
         playKick(ctx, bus, t, 0.26, 136, 48, 0.18);
         playCymbal(ctx, bus, t + 0.07, 0.11, 0.06, 7400);
@@ -526,7 +573,7 @@ export function playStageChange(stage: 'groove' | 'focus', kit: SoundKit = 'stud
         playVoice(ctx, bus, f * scale, t + i * 0.095, 0.34, 0.13, kit);
       });
     }
-  });
+  }, kit === 'drums');
 }
 
 /** End-of-lesson resolution arpeggio or gentle resolving cadence. */
@@ -534,6 +581,21 @@ export function playLevelComplete(passed: boolean, kit: SoundKit = 'studio'): vo
   withAudio((ctx, bus) => {
     const t = ctx.currentTime + 0.01;
     if (kit === 'drums') {
+      if (hasDrumSamplesReady(ctx, ['kick', 'snare', 'tom', 'hat-closed', 'crash', 'ride'])) {
+        if (passed) {
+          playDrumSample(ctx, bus, 'kick', t, 0.62);
+          playDrumSample(ctx, bus, 'hat-closed', t + 0.08, 0.36);
+          playDrumSample(ctx, bus, 'snare', t + 0.16, 0.52);
+          playDrumSample(ctx, bus, 'kick', t + 0.28, 0.76);
+          playDrumSample(ctx, bus, 'crash', t + 0.28, 0.48, { maxDur: 0.9, fadeMs: 180 });
+          playDrumSample(ctx, bus, 'ride', t + 0.42, 0.3, { maxDur: 0.55, fadeMs: 120 });
+        } else {
+          playDrumSample(ctx, bus, 'tom', t, 0.48, { maxDur: 0.24, fadeMs: 60 });
+          playDrumSample(ctx, bus, 'kick', t + 0.18, 0.58);
+          playDrumSample(ctx, bus, 'ride', t + 0.18, 0.32, { maxDur: 0.42, fadeMs: 90 });
+        }
+        return;
+      }
       if (passed) {
         playKick(ctx, bus, t, 0.26, 136, 48, 0.18);
         playCymbal(ctx, bus, t + 0.075, 0.12, 0.07, 7200);
@@ -557,5 +619,5 @@ export function playLevelComplete(passed: boolean, kit: SoundKit = 'studio'): vo
       [174.61, 220.0, 261.63].forEach((f) => playVoice(ctx, bus, f * scale, t, 0.28, 0.1, kit));
       [130.81, 196.0, 261.63].forEach((f) => playVoice(ctx, bus, f * scale, t + 0.18, 0.42, 0.11, kit));
     }
-  });
+  }, kit === 'drums');
 }

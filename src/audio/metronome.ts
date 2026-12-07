@@ -1,3 +1,5 @@
+import { hasDrumSamplesReady, playDrumSample, preloadDrumKit, type DrumPiece } from './drumSamples';
+
 /**
  * Compute the signed timing offset (ms) of time `t` (performance.now clock) relative
  * to the nearest beat in `beats`, after subtracting audio round-trip `compensationMs`.
@@ -34,6 +36,17 @@ export const MET_SOUNDS: { id: MetSound; label: string; short: string }[] = [
   { id: 'beep', label: 'Digital Beep', short: 'BEEP' },
 ];
 
+const MET_SAMPLE_PIECES: Record<MetSound, readonly DrumPiece[]> = {
+  woodblock: [],
+  beep: [],
+  rimshot: ['sidestick'],
+  hihat: ['hat-closed', 'hat-soft'],
+  'hihat-open': ['hat-closed', 'hat-soft', 'hat-open'],
+  groove: ['kick', 'snare', 'hat-closed', 'hat-soft', 'hat-open'],
+};
+
+const ALL_MET_PIECES: readonly DrumPiece[] = ['kick', 'snare', 'sidestick', 'hat-closed', 'hat-soft', 'hat-open'];
+
 /**
  * Metronome with a look-ahead scheduler (precise clicks regardless of UI jank).
  * Beat times are also exposed on the performance.now() clock so the drill can
@@ -63,6 +76,7 @@ export class Metronome {
     if (sound) this.sound = sound;
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     void this.ctx.resume();
+    void preloadDrumKit(this.ctx, ALL_MET_PIECES);
     this.noiseBuf = null;
     this.beatIndex = 0;
     this.beats = [];
@@ -79,8 +93,26 @@ export class Metronome {
   preview(sound: MetSound, volume = 0.65) {
     if (typeof window === 'undefined') return;
     this.sound = sound;
+    const pieces = MET_SAMPLE_PIECES[sound];
+    const runPreview = (targetCtx: AudioContext) => {
+      if (
+        pieces.length > 0 &&
+        !hasDrumSamplesReady(targetCtx, pieces) &&
+        typeof fetch === 'function' &&
+        typeof targetCtx.decodeAudioData === 'function'
+      ) {
+        void preloadDrumKit(targetCtx, pieces).then(() => {
+          if (targetCtx.state !== 'closed') {
+            this.synthClick(targetCtx, targetCtx.currentTime + 0.015, true, sound, volume, 0, 60 / Math.max(30, this.bpm), true);
+          }
+        });
+        return;
+      }
+      this.synthClick(targetCtx, targetCtx.currentTime + 0.01, true, sound, volume, 0, 60 / Math.max(30, this.bpm), true);
+    };
+
     if (this.ctx) {
-      this.synthClick(this.ctx, this.ctx.currentTime + 0.01, true, sound, volume, 0, 60 / Math.max(30, this.bpm), true);
+      runPreview(this.ctx);
       return;
     }
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -90,7 +122,7 @@ export class Metronome {
         this.previewCtx = new AC({ latencyHint: 'interactive' });
       }
       if (this.previewCtx.state === 'suspended') void this.previewCtx.resume();
-      this.synthClick(this.previewCtx, this.previewCtx.currentTime + 0.01, true, sound, volume, 0, 60 / Math.max(30, this.bpm), true);
+      runPreview(this.previewCtx);
     } catch {
       // ignore preview audio errors
     }
@@ -176,18 +208,18 @@ export class Metronome {
     };
 
     const playKick = (at: number, level: number) => {
-      playNoise('highpass', 1900, 0.008, level * 0.32, at);
+      playNoise('highpass', 1900, 0.008, level * 0.34, at);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(132, at);
-      osc.frequency.exponentialRampToValueAtTime(46, at + 0.065);
+      osc.frequency.setValueAtTime(155, at);
+      osc.frequency.exponentialRampToValueAtTime(92, at + 0.045);
       gain.gain.setValueAtTime(0.0001, at);
       gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), at + 0.003);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.085);
       osc.connect(gain).connect(ctx.destination);
       osc.start(at);
-      osc.stop(at + 0.16);
+      osc.stop(at + 0.095);
     };
 
     const playBackbeat = (at: number, level: number) => {
@@ -206,12 +238,35 @@ export class Metronome {
     };
 
     if (sound === 'hihat') {
-      // Closed studio hi-hat: crisp high-passed noise safely above 7kHz
+      if (playDrumSample(ctx, ctx.destination, accent ? 'hat-closed' : 'hat-soft', when, peak * 1.45)) {
+        return;
+      }
+      // Fallback synth closed hi-hat when offline/tests
       playNoise('highpass', accent ? 6800 : 7600, accent ? 0.032 : 0.02, peak * 1.15);
       return;
     }
 
     if (sound === 'hihat-open') {
+      const ohatPieces = MET_SAMPLE_PIECES['hihat-open'];
+      if (hasDrumSamplesReady(ctx, ohatPieces)) {
+        if (isPreview) {
+          playDrumSample(ctx, ctx.destination, 'hat-closed', when, peak * 1.38);
+          playDrumSample(ctx, ctx.destination, 'hat-open', when + 0.18, peak * 1.18, { maxDur: 0.38, fadeMs: 28 });
+          return;
+        }
+        playDrumSample(ctx, ctx.destination, accent ? 'hat-closed' : 'hat-soft', when, peak * (accent ? 1.42 : 1.15));
+        const isLastBeat = beatInBar === Math.max(0, this.beatsPerBar - 1);
+        if (isLastBeat) {
+          playDrumSample(ctx, ctx.destination, 'hat-open', when + beatSec * 0.5, peak * 1.12, {
+            maxDur: Math.min(0.42, beatSec * 0.48),
+            fadeMs: 28,
+          });
+        } else {
+          playDrumSample(ctx, ctx.destination, 'hat-soft', when + beatSec * 0.5, peak * 0.72);
+        }
+        return;
+      }
+      void preloadDrumKit(ctx, ohatPieces);
       if (isPreview) {
         playHat(when, false, peak * 1.12);
         playHat(when + 0.16, true, peak * 0.92);
@@ -224,6 +279,42 @@ export class Metronome {
     }
 
     if (sound === 'groove') {
+      const groovePieces = MET_SAMPLE_PIECES.groove;
+      if (hasDrumSamplesReady(ctx, groovePieces)) {
+        const half = beatSec * 0.5;
+        const nBeats = Math.max(1, this.beatsPerBar);
+        if (isPreview) {
+          playDrumSample(ctx, ctx.destination, 'kick', when, volume * 0.85);
+          playDrumSample(ctx, ctx.destination, 'hat-closed', when, volume * 0.52);
+          playDrumSample(ctx, ctx.destination, 'hat-soft', when + 0.16, volume * 0.36);
+          playDrumSample(ctx, ctx.destination, 'snare', when + 0.32, volume * 0.62);
+          playDrumSample(ctx, ctx.destination, 'hat-open', when + 0.32, volume * 0.48, { maxDur: 0.34, fadeMs: 28 });
+          return;
+        }
+        if (beatInBar === 0) {
+          playDrumSample(ctx, ctx.destination, 'kick', when, volume * 0.72, { maxDur: 0.085, fadeMs: 30, highpassHz: 90 });
+          playDrumSample(ctx, ctx.destination, 'hat-closed', when, volume * 0.54);
+          playDrumSample(ctx, ctx.destination, 'hat-soft', when + half, volume * 0.34);
+        } else if (beatInBar === 1 && nBeats >= 2) {
+          playDrumSample(ctx, ctx.destination, 'snare', when, volume * 0.56, { maxDur: 0.095, fadeMs: 32, highpassHz: 280 });
+          playDrumSample(ctx, ctx.destination, 'hat-closed', when, volume * 0.44);
+          playDrumSample(ctx, ctx.destination, 'hat-soft', when + half, volume * 0.32);
+        } else if (beatInBar === 2 && nBeats >= 4) {
+          playDrumSample(ctx, ctx.destination, 'kick', when, volume * 0.68, { maxDur: 0.085, fadeMs: 30, highpassHz: 90 });
+          playDrumSample(ctx, ctx.destination, 'hat-closed', when, volume * 0.44);
+          playDrumSample(ctx, ctx.destination, 'kick', when + half, volume * 0.48, { maxDur: 0.075, fadeMs: 28, highpassHz: 95 });
+          playDrumSample(ctx, ctx.destination, 'hat-soft', when + half, volume * 0.34);
+        } else {
+          playDrumSample(ctx, ctx.destination, 'snare', when, volume * 0.56, { maxDur: 0.095, fadeMs: 32, highpassHz: 280 });
+          playDrumSample(ctx, ctx.destination, 'hat-closed', when, volume * 0.44);
+          playDrumSample(ctx, ctx.destination, 'hat-open', when + half, volume * 0.46, {
+            maxDur: Math.min(0.42, beatSec * 0.48),
+            fadeMs: 28,
+          });
+        }
+        return;
+      }
+      void preloadDrumKit(ctx, groovePieces);
       if (isPreview) {
         playKick(when, volume * 0.62);
         playHat(when, false, volume * 0.48);
@@ -256,7 +347,10 @@ export class Metronome {
     }
 
     if (sound === 'rimshot') {
-      // Tight rimshot: snappy high-passed crack + short woody body >1.9kHz
+      if (playDrumSample(ctx, ctx.destination, 'sidestick', when, peak * 1.45, { playbackRate: accent ? 1.05 : 0.96 })) {
+        return;
+      }
+      // Fallback synth rimshot: snappy high-passed crack + short woody body >1.9kHz
       playNoise('highpass', 2800, 0.018, peak * 0.72);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

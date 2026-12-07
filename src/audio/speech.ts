@@ -72,7 +72,7 @@ function expandPromptForSpeech(prompt: string): string {
     `${letter.toUpperCase()} ${acc === '#' ? 'sharp' : 'flat'}`,
   );
   out = out.replace(/\bof A\b/g, 'of note A');
-  out = out.replace(/^A(?=,|\s+(?:major|minor|dim|aug|flat|sharp|suspended|dominant))/i, 'Note A');
+  out = out.replace(/^A(?=,|\s+(?:major|minor|dim|aug|flat|sharp|suspended|dominant|octave|fifth|3rd|7th|third|seventh))/i, 'Note A');
   return out.replace(/\s+/g, ' ').trim();
 }
 
@@ -80,12 +80,12 @@ function expandPromptForSpeech(prompt: string): string {
 export function formatSpokenCue(opts: SpokenCueOptions): string {
   const { answer, prompt, stringLabel, fret, isIntro, isLesson, focusStringLabel, patternIdx, patternLen, degree } = opts;
 
-  if (!isLesson && patternLen && patternLen > 1 && (patternIdx ?? 0) > 0) {
+  if (!isIntro && patternLen && patternLen > 1 && (patternIdx ?? 0) > 0) {
     if (degree?.trim()) return expandDegreeForSpeech(degree);
     return `Note ${(patternIdx ?? 0) + 1}`;
   }
 
-  if (!isLesson && prompt && prompt.trim() !== answer.trim()) {
+  if ((!isLesson || (patternLen ?? 0) > 1) && !isIntro && prompt && prompt.trim() !== answer.trim()) {
     const base = expandPromptForSpeech(prompt);
     const str = patternLen && patternLen > 1 ? undefined : (stringLabel ?? focusStringLabel);
     return str ? `${base}, ${spellString(str)} string` : base;

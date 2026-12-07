@@ -6,6 +6,7 @@ import {
   focusPlan,
   makeLearnLevels,
   mixPlan,
+  octaveTrialPlan,
   overdueClinicPlan,
   polishClinicPlan,
   regionsTrialPlan,
@@ -30,6 +31,8 @@ export interface Step {
   degree?: string;
   patternIdx?: number;
   patternLen?: number;
+  /** Enforce exact octave match for this step regardless of user knob */
+  strictOctave?: boolean;
 }
 
 export interface Item {
@@ -71,7 +74,30 @@ function offsetItem(label: string, semis: number) {
   return (acc: Accidental, chooser?: Chooser): Item => {
     const root = chooser ? chooser(ALL) : Math.floor(Math.random() * 12);
     const pc = (root + semis) % 12;
-    return { title: `${label} of ${nm(root, acc)}`, steps: [{ pc, prompt: `${label} of ${nm(root, acc)}`, answer: nm(pc, acc) }] };
+    const rootName = nm(root, acc);
+    const targetName = nm(pc, acc);
+    const title = `${rootName} ${label.toLowerCase()}`;
+    return {
+      title,
+      steps: [
+        {
+          pc: root,
+          degree: 'Root',
+          patternIdx: 0,
+          patternLen: 2,
+          prompt: `${title}: Root (1/2)`,
+          answer: rootName,
+        },
+        {
+          pc,
+          degree: label,
+          patternIdx: 1,
+          patternLen: 2,
+          prompt: `${title}: ${label} (2/2)`,
+          answer: targetName,
+        },
+      ],
+    };
   };
 }
 
@@ -173,14 +199,14 @@ const TRIAL_LEVELS: Level[] = [
   // Stage 2 · Neck Shapes (unlocked by Whole-Neck Naturals Trial)
   {
     id: 'octave',
-    kind: 'drill',
+    kind: 'lesson',
     group: 'trials',
     stage: 'Stage 2 · Neck Shapes',
     requires: 'learn-neck',
     title: 'Octaves Jump Trial',
-    desc: 'Pass to unlock Stage 3 Sharps & Flats',
-    items: 8,
-    make: offsetItem('Octave', 0),
+    desc: 'Play Root → Octave up (+2 strings) · Pass to unlock Stage 3',
+    items: 0,
+    plan: octaveTrialPlan(6),
     passRate: 0.8,
   },
   {
@@ -242,8 +268,8 @@ const TRIAL_LEVELS: Level[] = [
     stage: 'Stage 4 · Intervals',
     requires: 'learn-all',
     title: 'Fifths Trial',
-    desc: 'Find the 5th above any random root',
-    items: 8,
+    desc: 'Play Root → 5th above any random root',
+    items: 6,
     make: offsetItem('Fifth', 7),
     passRate: 0.8,
   },
@@ -254,8 +280,8 @@ const TRIAL_LEVELS: Level[] = [
     stage: 'Stage 4 · Intervals',
     requires: 'learn-all',
     title: 'Major & Minor 3rds Trial',
-    desc: 'Pass to unlock Stage 5 Core Scales',
-    items: 8,
+    desc: 'Play Root → 3rd · Pass to unlock Stage 5 Core Scales',
+    items: 6,
     make: thirdsTrialItem,
     passRate: 0.8,
   },
@@ -266,8 +292,8 @@ const TRIAL_LEVELS: Level[] = [
     stage: 'Stage 4 · Intervals',
     requires: 'learn-all',
     title: '7ths Trial (♭7 & Maj 7)',
-    desc: 'Find the ♭7th or Major 7th above any root',
-    items: 8,
+    desc: 'Play Root → ♭7th or Maj 7th above any root',
+    items: 6,
     make: seventhsTrialItem,
     passRate: 0.8,
   },

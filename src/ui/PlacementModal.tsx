@@ -147,7 +147,6 @@ export function PlacementModal({ mode, onClose, onLaunchPlan, onOpenMap }: Props
     r.peak = 0;
     r.valley = 0;
     r.extra = 0;
-    r.onset.reset();
     r.promptT = performance.now();
     r.phase = 'listen';
     setCurPrompt(p);

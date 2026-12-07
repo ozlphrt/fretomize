@@ -4073,9 +4073,10 @@ button.top-lvl-screen {
 .module button.quit-key {
   position: relative;
   overflow: hidden;
-  font-family: var(--rounded);
+  flex: 0 0 auto;
+  font-family: var(--rounded) !important;
   font-size: .74rem !important;
-  font-weight: 800;
+  font-weight: 800 !important;
   letter-spacing: .08em;
   line-height: 1;
   padding: .38rem .82rem !important;
@@ -4986,6 +4987,7 @@ button.top-lvl-screen {
 
 .p-map-card > header {
   margin: 0 .2rem !important;
+  padding-right: .8rem;
   font-size: .88rem !important;
 }
 
@@ -10469,6 +10471,11 @@ button.top-lvl-screen {
 }
 
 /* Horizontal Program Command Strip in PLAYER header + MY PLAN bar inside SESSION BRIEF */
+.live-head {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
 .live-head-l {
   flex: 1 1 auto;
   min-width: 0;
@@ -10480,11 +10487,14 @@ button.top-lvl-screen {
   min-width: 0;
   width: auto;
   gap: 0;
+  padding-bottom: 0 !important;
+  border-bottom: 0 !important;
 }
 
 .live-head .stage-program-bar .top-levels {
   flex-direction: row !important;
   align-items: center;
+  justify-content: flex-start !important;
   gap: .45rem !important;
   width: 100%;
 }
@@ -10496,6 +10506,26 @@ button.top-lvl-screen {
   gap: .32rem !important;
   padding: 0 !important;
   flex: 0 0 auto;
+}
+
+@media (min-width: 900px) {
+  .live-head .stage-program-bar .top-levels {
+    gap: 1.5rem !important;
+  }
+
+  .live-head .stage-program-bar .top-seg {
+    width: 25.5rem !important;
+    flex: 0 0 25.5rem !important;
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: .38rem !important;
+  }
+
+  .live-head .stage-program-bar .top-lvl-picker {
+    flex: 1 1 13rem !important;
+    min-width: 10rem !important;
+    max-width: 28rem !important;
+  }
 }
 
 .module .live-head .stage-program-bar .top-seg button {
@@ -10664,6 +10694,25 @@ button.top-lvl-screen {
   gap: .36rem;
   max-width: 12.5rem;
   padding: .4rem .68rem !important;
+  color: #3a1e00 !important;
+  background: radial-gradient(circle at 50% 35%, #ffe6b0, #ffb347 55%, #e8851a) !important;
+  box-shadow:
+    0 0 .95rem rgba(255, 160, 40, .58),
+    inset 0 0 0 .12rem rgba(0, 0, 0, .35),
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    0 .18rem .36rem #000 !important;
+}
+
+.topbar button.hw-tab.topbar-user-btn:hover,
+.topbar button.hw-tab.topbar-user-btn.active {
+  filter: brightness(1.07);
+  color: #2b1300 !important;
+  background: radial-gradient(circle at 50% 35%, #ffefc7, #ffbe58 55%, #ed8f1f) !important;
+  box-shadow:
+    0 0 1.25rem rgba(255, 168, 48, .82),
+    inset 0 0 0 .12rem rgba(0, 0, 0, .35),
+    inset 0 1px 0 rgba(255, 255, 255, .65),
+    0 .18rem .36rem #000 !important;
 }
 
 .topbar-user-name {

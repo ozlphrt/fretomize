@@ -1,0 +1,16 @@
+Acoustic studio drum samples in this directory are from AVL-Drumkits 1.1
+by Glen MacArthur / Bandshed (https://www.bandshed.net/avldrumkits/),
+sourced via https://github.com/oramics/sampled (DRUMS/avl-drumkits-1.1),
+licensed under Creative Commons Attribution-ShareAlike 3.0 (CC-BY-SA 3.0).
+
+Files:
+- kick.wav: 36-Pearl22Kick-3.wav
+- snare.wav: 38-PearlSnare-3.wav
+- sidestick.wav: 37-SideStick-3.wav
+- tom.wav: 41-Pearl16FloorTom-3.wav
+- hat-closed.wav: 42-SabianRockHatClosed-4.wav
+- hat-soft.wav: 42-SabianRockHatClosed-2.wav
+- hat-open.wav: 46-SabianRockHatSemiOpen-3.wav
+- crash.wav: 49-SabianAA16Crash-3.wav
+- ride.wav: 51-SabianAAX20Ride-3.wav
+- splash.wav: 55-ZildjianA10Splash-3.wav

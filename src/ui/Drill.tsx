@@ -113,7 +113,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const [setupAudioBusy, setSetupAudioBusy] = useState(false);
 
   const st = useRef({
-    phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, promptT: 0, onsetT: 0,
+    phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, forceStrictOctave: false, promptT: 0, onsetT: 0,
     frames: [] as ScoreFrame[], peak: 0, valley: 0, extra: 0, onset: new OnsetDetector(),
     beatOff: null as number | null, liveVerdict: null as 'pass' | 'fail' | null,
     cards: {} as Record<number, Card>, cells: {} as Record<string, Cell>,
@@ -142,6 +142,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     const instMode = getTuning(cfg.tuningId).category;
     r.pc = s.pc;
     r.midi = s.midi;
+    r.forceStrictOctave = !!s.strictOctave;
     r.hinted = false;
     r.frames = [];
     r.peak = 0;
@@ -149,7 +150,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     r.extra = 0;
     r.beatOff = null;
     r.liveVerdict = null;
-    r.onset = new OnsetDetector(onsetMinLevel(cfg.noiseFloor, instMode, cfg.roomGate), onsetRatioForGate(cfg.roomGate));
+    r.onset.configure(onsetMinLevel(cfg.noiseFloor, instMode, cfg.roomGate), onsetRatioForGate(cfg.roomGate));
     r.phase = 'prep';
     if (s.kind === 'intro' || !cfg.timed || r.relaxedTiming) r.limitMs = null;
     else if (r.lesson && s.position) {
@@ -166,7 +167,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
       const liveCfg = useSettings.getState();
       const liveMode = getTuning(liveCfg.tuningId).category;
-      st.current.onset = new OnsetDetector(
+      st.current.onset.configure(
         onsetMinLevel(liveCfg.noiseFloor, liveMode, liveCfg.roomGate),
         onsetRatioForGate(liveCfg.roomGate),
       );
@@ -181,7 +182,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     }
     if (cfg.speakNotes && speechSupported()) {
       const activeTuning = getTuning(cfg.tuningId);
-      const isPatternCont = !s.first && (s.patternLen ?? 0) > 1 && s.kind === undefined;
+      const isPatternCont = !s.first && (s.patternLen ?? 0) > 1;
       const cueText = formatSpokenCue({
         answer: s.answer,
         prompt: s.prompt,
@@ -212,10 +213,10 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         prepTimerRef.current = window.setTimeout(() => {
           prepTimerRef.current = null;
           openListenGate();
-        }, isPatternCont ? 80 : 140);
+        }, isPatternCont ? 130 : 180);
       });
     } else {
-      const isPatternCont = !s.first && (s.patternLen ?? 0) > 1 && s.kind === undefined;
+      const isPatternCont = !s.first && (s.patternLen ?? 0) > 1;
       prepTimerRef.current = window.setTimeout(() => {
         prepTimerRef.current = null;
         openListenGate();
@@ -264,7 +265,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       timeLimitMs: r.limitMs,
       targetPc: r.pc,
       targetMidi: r.midi,
-      strictOctave: cfg.strictOctave,
+      strictOctave: cfg.strictOctave || r.forceStrictOctave,
       strictness: cfg.strictness,
       a4: cfg.a4,
       midiRange,
@@ -456,7 +457,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     return engine.subscribe((f) => {
       const r = st.current;
       const cfg = useSettings.getState();
-      if (r.phase === 'prep') {
+      if (r.phase === 'prep' || r.phase === 'result') {
         r.onset.track(f);
         return;
       }
@@ -493,7 +494,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           if (pitched.length >= 2) {
             const sorted = pitched.map((fr) => freqToMidi(fr.freq!, cfg.a4)).sort((a, b) => a - b);
             const med = sorted[sorted.length >> 1];
-            const exact = r.midi !== undefined && cfg.strictOctave;
+            const exact = r.midi !== undefined && (cfg.strictOctave || r.forceStrictOctave);
             const ok = exact
               ? Math.abs(med - r.midi!) <= 0.6 || (r.midi! <= 31 && Math.abs(med - (r.midi! + 12)) <= 0.6)
               : pitchClass(med) === r.pc && Math.abs(med - Math.round(med)) <= 0.6;
@@ -605,6 +606,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       r.streak = 0;
       r.missStreak = 0;
       r.reinforce = createReinforceTracker();
+      r.onset.reset();
 
       // Auto-resume if there's an unfinished snapshot for this exact level
       const snap = !forceFresh ? loadSession<FlatStep>() : null;
@@ -629,7 +631,13 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
 
       if (lv.plan) {
         const plan = lv.plan({ tuning, cells: r.cells, attempts, acc: settings.accidental, now: Date.now() });
-        plan.forEach((p: PlanStep) => flat.push({ ...p, itemTitle: lv.title, first: false }));
+        plan.forEach((p: PlanStep) =>
+          flat.push({
+            ...p,
+            itemTitle: p.itemTitle ?? lv.title,
+            first: p.patternIdx !== undefined && p.patternIdx === 0,
+          }),
+        );
       } else if (lv.make) {
         const chooser = (pool: number[]) => pickWeighted(pool, r.cards);
         const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
@@ -1135,7 +1143,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         };
       }
       if (step.position) {
-        const octRule = settings.strictOctave ? 'Exact octave' : 'Any octave';
+        const octRule = settings.strictOctave || step.strictOctave ? 'Exact octave' : 'Any octave';
         const modeTag = step.reinforced
           ? 'Missed earlier — nail it now'
           : step.kind === 'block'
@@ -1163,6 +1171,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           primary: '',
           tone: 'neutral',
           cues,
+          patternChips,
           detail: isPrep ? `Get ready (mic muted) · ${baseDetail}` : (noiseNote ?? baseDetail),
           pulse: sessionPulse,
         };

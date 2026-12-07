@@ -199,6 +199,41 @@ describe('lesson & trial plans', () => {
       }
     }
   });
+
+  it('requires true 2-step Root -> Octave pairs with strictOctave across all tunings', () => {
+    for (const t of TUNINGS) {
+      const levels = getLevels(t.strings.length);
+      const tCtx: PlanCtx = { tuning: t, cells: {}, acc: 'sharp', now: Date.now() };
+      const octTrial = levels.find((l) => l.id === 'octave');
+      expect(octTrial).toBeDefined();
+      const steps = octTrial!.plan!(tCtx);
+      expect(steps).toHaveLength(12);
+      for (let i = 0; i < steps.length; i += 2) {
+        expect(steps[i].patternIdx).toBe(0);
+        expect(steps[i + 1].patternIdx).toBe(1);
+        expect(steps[i].patternLen).toBe(2);
+        expect(steps[i + 1].patternLen).toBe(2);
+        expect(steps[i].degree).toBe('Root');
+        expect(steps[i + 1].degree).toBe('Octave');
+        expect(steps[i].strictOctave).toBe(true);
+        expect(steps[i + 1].strictOctave).toBe(true);
+        expect(steps[i + 1].midi - steps[i].midi).toBe(12);
+      }
+    }
+  });
+
+  it('requires 2-step Root -> Interval jump pairs in Fifths, 3rds, and 7ths trials', () => {
+    for (const id of ['fifth', 'trial-thirds', 'trial-sevenths'] as const) {
+      const lv = level(id);
+      const item = lv.make!('sharp');
+      expect(item.steps).toHaveLength(2);
+      expect(item.steps[0].degree).toBe('Root');
+      expect(item.steps[0].patternIdx).toBe(0);
+      expect(item.steps[1].patternIdx).toBe(1);
+      expect(item.steps[0].patternLen).toBe(2);
+      expect(item.steps[1].patternLen).toBe(2);
+    }
+  });
 });
 
 describe('cells', () => {

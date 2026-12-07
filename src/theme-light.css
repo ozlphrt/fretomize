@@ -1769,3 +1769,25 @@ html[data-theme="light"] .um-btn.um-danger {
   color: #fff;
   border-color: #821d09;
 }
+
+html[data-theme="light"] .topbar button.hw-tab.topbar-user-btn {
+  color: #2c1300 !important;
+  border-color: #8a4300 !important;
+  background: radial-gradient(circle at 50% 35%, #ffeaa8, #f8aa34 55%, #d6680c) !important;
+  box-shadow:
+    0 0 .7rem rgba(220, 118, 16, .34),
+    inset 0 0 0 .1rem rgba(0, 0, 0, .14),
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    0 .14rem .26rem rgba(0, 0, 0, .2) !important;
+}
+
+html[data-theme="light"] .topbar button.hw-tab.topbar-user-btn:hover,
+html[data-theme="light"] .topbar button.hw-tab.topbar-user-btn.active {
+  filter: brightness(1.04);
+  color: #210c00 !important;
+  box-shadow:
+    0 0 .9rem rgba(220, 118, 16, .48),
+    inset 0 0 0 .1rem rgba(0, 0, 0, .14),
+    inset 0 1px 0 rgba(255, 255, 255, .65),
+    0 .14rem .26rem rgba(0, 0, 0, .22) !important;
+}

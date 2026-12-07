@@ -6,6 +6,7 @@ import type { Frame } from './engine';
  */
 export class OnsetDetector {
   private baseline = 0.002;
+  private prevRms = 0;
   private lastOnset = -Infinity;
 
   private minLevel: number;
@@ -18,14 +19,25 @@ export class OnsetDetector {
     this.refractoryMs = refractoryMs;
   }
 
-  /** Returns true if this frame starts a new note. */
+  /** Update gate thresholds without wiping the tracked ambient baseline or prevRms slope state. */
+  configure(minLevel: number, ratio?: number) {
+    this.minLevel = minLevel;
+    if (ratio !== undefined) this.ratio = ratio;
+  }
+
+  /** Returns true if this frame starts a new rising note attack. */
   push(f: Frame): boolean {
+    const decayingOrSteady = this.prevRms > this.minLevel * 0.8 && f.rms <= this.prevRms * 1.15;
     const fired =
-      f.rms > this.minLevel && f.rms > this.baseline * this.ratio && f.t - this.lastOnset > this.refractoryMs;
+      !decayingOrSteady &&
+      f.rms > this.minLevel &&
+      f.rms > this.baseline * this.ratio &&
+      f.t - this.lastOnset > this.refractoryMs;
     if (fired) this.lastOnset = f.t;
     // baseline follows level slowly upwards, quickly downwards
     const k = f.rms > this.baseline ? 0.02 : 0.2;
     this.baseline += (f.rms - this.baseline) * k;
+    this.prevRms = f.rms;
     return fired;
   }
 
@@ -33,10 +45,12 @@ export class OnsetDetector {
   track(f: Frame) {
     const k = f.rms > this.baseline ? 0.15 : 0.25;
     this.baseline += (f.rms - this.baseline) * k;
+    this.prevRms = f.rms;
   }
 
   reset() {
     this.baseline = 0.002;
+    this.prevRms = 0;
     this.lastOnset = -Infinity;
   }
 }

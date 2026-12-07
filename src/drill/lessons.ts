@@ -24,6 +24,12 @@ export interface PlanStep {
   seg: string;
   kind: StepKind;
   reps?: number;
+  /** Optional grouping/degree metadata for multi-step pairs (e.g. Octave jumps) */
+  itemTitle?: string;
+  degree?: string;
+  patternIdx?: number;
+  patternLen?: number;
+  strictOctave?: boolean;
 }
 
 type Pos = [string: number, fret: number];
@@ -228,9 +234,7 @@ function regionPlan(lo: number, hi: number) {
   };
 }
 
-/** Octave shapes: play a note, then the same note 2 strings up (+2 frets in 4ths, +3 across guitar G->B). */
-function octavePlan(ctx: PlanCtx): PlanStep[] {
-  const t = ctx.tuning;
+function buildOctavePairs(t: Tuning): [Pos, Pos, number][] {
   const pairs: [Pos, Pos, number][] = [];
   for (let s = 0; s + 2 < t.strings.length; s++) {
     for (const df of [2, 3]) {
@@ -241,24 +245,82 @@ function octavePlan(ctx: PlanCtx): PlanStep[] {
       }
     }
   }
+  return pairs;
+}
+
+/** Octave shapes lesson: play a note, then its octave 2 strings up (+2 frets in 4ths, +3 across guitar G->B). */
+function octavePlan(ctx: PlanCtx): PlanStep[] {
+  const t = ctx.tuning;
+  const pairs = buildOctavePairs(t);
   if (!pairs.length) return [];
   const steps: PlanStep[] = [];
   for (let i = 0; i < 6; i++) {
     const [a, b, df] = pairs[Math.floor(Math.random() * pairs.length)];
-    steps.push(mk(ctx, a[0], a[1], 'final', 'final'));
-    steps.push(
-      mk(
+    const noteName = nm(pitchClass(t.strings[a[0]] + a[1]), ctx.acc);
+    const title = `${noteName} octave shape`;
+    steps.push({
+      ...mk(ctx, a[0], a[1], 'final', 'final', undefined, `${title}: Root (1/2)`),
+      itemTitle: title,
+      degree: 'Root',
+      patternIdx: 0,
+      patternLen: 2,
+      strictOctave: true,
+    });
+    steps.push({
+      ...mk(
         ctx,
         b[0],
         b[1],
         'final',
         'final',
         undefined,
-        `${nm(pitchClass(t.strings[b[0]] + b[1]), ctx.acc)} again: 2 strings up, ${df} frets up`,
+        `${noteName} octave up: 2 strings up, ${df} frets up (2/2)`,
       ),
-    );
+      itemTitle: title,
+      degree: 'Octave',
+      patternIdx: 1,
+      patternLen: 2,
+      strictOctave: true,
+    });
   }
   return steps;
+}
+
+/** Octave jump trial: play Root anchor, then its exact Octave 12 semitones higher (2-step pair). */
+export function octaveTrialPlan(pairsCount = 6) {
+  return (ctx: PlanCtx): PlanStep[] => {
+    const t = ctx.tuning;
+    const pool = [...buildOctavePairs(t)];
+    if (!pool.length) return [];
+    // Shuffle without replacement first so trials spread across strings & frets cleanly
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const steps: PlanStep[] = [];
+    for (let i = 0; i < pairsCount; i++) {
+      const [a, b] = pool[i % pool.length];
+      const noteName = nm(pitchClass(t.strings[a[0]] + a[1]), ctx.acc);
+      const title = `${noteName} octave jump`;
+      steps.push({
+        ...mk(ctx, a[0], a[1], 'final', 'final', undefined, `${title}: Root (1/2)`),
+        itemTitle: title,
+        degree: 'Root',
+        patternIdx: 0,
+        patternLen: 2,
+        strictOctave: true,
+      });
+      steps.push({
+        ...mk(ctx, b[0], b[1], 'final', 'final', undefined, `${title}: Octave up (2/2)`),
+        itemTitle: title,
+        degree: 'Octave',
+        patternIdx: 1,
+        patternLen: 2,
+        strictOctave: true,
+      });
+    }
+    return steps;
+  };
 }
 
 /** Guided lesson: intervals across 4 roots (Fifth, Maj 3rd, Min 3rd, or 7th). */

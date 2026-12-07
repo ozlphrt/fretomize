@@ -82,6 +82,15 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
     return { reject: true, reason: 'speech' };
   }
 
+  // Reject brief percussive transients (e.g., speaker drum bleed or thumps) that vanish before sustained string sustain
+  const spanMs = inliers[inliers.length - 1].t - inliers[0].t;
+  const lastInlierMs = inliers[inliers.length - 1].t - inp.onsetT;
+  const minSpanMs = inp.roomGate === 'noisy' ? 90 : 70;
+  const minTailMs = inp.roomGate === 'noisy' ? 155 : 135;
+  if (spanMs < minSpanMs || lastInlierMs < minTailMs) {
+    return { reject: true, reason: 'unpitched' };
+  }
+
   // Contiguous steady-pitch run (rejects chopped consonant-vowel speech bursts)
   // and frame-to-frame pitch glide speed.
   let longestRun = 0;
