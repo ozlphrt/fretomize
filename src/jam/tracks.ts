@@ -1,5 +1,6 @@
 import { positionsForPitchClass, type Position, type Tuning } from '../music/fretboard';
 import { pitchClass } from '../music/notes';
+import { TRACK_BEAT_MAPS } from './beatMaps';
 
 export interface ChordSlot {
   name: string;
@@ -21,6 +22,8 @@ export interface JamTrack {
   chords: ChordSlot[];
   totalBars: number;
   firstBeatSec?: number;
+  beatTimes?: readonly number[];
+  beatShiftSec?: number;
   notes?: string;
 }
 
@@ -50,7 +53,8 @@ export const JAM_TRACKS: JamTrack[] = [
       { name: 'G7', rootPc: 7, tones: [7, 11, 2, 5], bars: 1 },
     ],
     totalBars: 4,
-    firstBeatSec: 0.08,
+    firstBeatSec: TRACK_BEAT_MAPS['track1-neosoul-c']?.[0] ?? 0.01,
+    beatTimes: TRACK_BEAT_MAPS['track1-neosoul-c'],
     notes: 'Warm Rhodes 4-bar cycle across natural notes',
   },
   {
@@ -58,7 +62,7 @@ export const JAM_TRACKS: JamTrack[] = [
     title: 'Tight Funk Vamp',
     style: 'FUNK',
     file: 'track2-funk-em-95.mp3',
-    bpm: 95,
+    bpm: 94,
     keyLabel: 'E Minor',
     rootPc: 4,
     scaleName: 'E Minor Pentatonic',
@@ -68,7 +72,8 @@ export const JAM_TRACKS: JamTrack[] = [
       { name: 'Em9', rootPc: 4, tones: [4, 7, 11, 2, 6], bars: 2 },
     ],
     totalBars: 4,
-    firstBeatSec: 0.07,
+    firstBeatSec: TRACK_BEAT_MAPS['track2-funk-em']?.[0] ?? 0.04,
+    beatTimes: TRACK_BEAT_MAPS['track2-funk-em'],
     notes: 'Locked one-chord E minor modal pocket',
   },
   {
@@ -76,7 +81,7 @@ export const JAM_TRACKS: JamTrack[] = [
     title: '12-Bar Blues Shuffle',
     style: 'BLUES',
     file: 'track3-blues-a-90.mp3',
-    bpm: 90,
+    bpm: 86,
     keyLabel: 'Key of A',
     rootPc: 9,
     scaleName: 'A Blues Scale',
@@ -91,7 +96,8 @@ export const JAM_TRACKS: JamTrack[] = [
       { name: 'E7', rootPc: 4, tones: [4, 8, 11, 2], bars: 1 },
     ],
     totalBars: 12,
-    firstBeatSec: 0.08,
+    firstBeatSec: TRACK_BEAT_MAPS['track3-blues-a']?.[0] ?? 0.19,
+    beatTimes: TRACK_BEAT_MAPS['track3-blues-a'],
     notes: 'Classic I–IV–V shuffle progression in A',
   },
 ];
@@ -102,14 +108,67 @@ export function getTrackUrl(file: string): string {
   return `${base.endsWith('/') ? base : `${base}/`}tracks/${encodeURIComponent(file)}`;
 }
 
+/** Map a fractional beat index to exact playback seconds, using `beatTimes` if available. */
+export function beatToTime(track: JamTrack, beat: number): number {
+  const shift = track.beatShiftSec ?? 0;
+  const bt = track.beatTimes;
+  if (bt && bt.length >= 2) {
+    const n = bt.length;
+    if (beat <= 0) {
+      const slope = bt[1] - bt[0];
+      return bt[0] + beat * slope + shift;
+    }
+    if (beat >= n - 1) {
+      const slope = bt[n - 1] - bt[n - 2];
+      return bt[n - 1] + (beat - (n - 1)) * slope + shift;
+    }
+    const lo = Math.floor(beat);
+    const frac = beat - lo;
+    return bt[lo] + frac * (bt[lo + 1] - bt[lo]) + shift;
+  }
+  const beatDur = 60 / Math.max(30, track.bpm || 90);
+  return (track.firstBeatSec ?? 0) + shift + beat * beatDur;
+}
+
+/** Map playback time in seconds to a fractional beat index (exact inverse of `beatToTime`). */
+export function timeToBeat(track: JamTrack, timeSec: number): number {
+  const shift = track.beatShiftSec ?? 0;
+  const target = timeSec - shift;
+  const bt = track.beatTimes;
+  if (bt && bt.length >= 2) {
+    const n = bt.length;
+    if (target <= bt[0]) {
+      const slope = Math.max(0.05, bt[1] - bt[0]);
+      return (target - bt[0]) / slope;
+    }
+    if (target >= bt[n - 1]) {
+      const slope = Math.max(0.05, bt[n - 1] - bt[n - 2]);
+      return (n - 1) + (target - bt[n - 1]) / slope;
+    }
+    let lo = 0;
+    let hi = n - 2;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bt[mid + 1] < target) lo = mid + 1;
+      else if (bt[mid] > target) hi = mid - 1;
+      else {
+        const span = Math.max(1e-4, bt[mid + 1] - bt[mid]);
+        return mid + (target - bt[mid]) / span;
+      }
+    }
+    const idx = Math.max(0, Math.min(n - 2, lo));
+    const span = Math.max(1e-4, bt[idx + 1] - bt[idx]);
+    return idx + (target - bt[idx]) / span;
+  }
+  const beatDur = 60 / Math.max(30, track.bpm || 90);
+  return (target - (track.firstBeatSec ?? 0)) / beatDur;
+}
+
 export function chordAtTime(
   track: JamTrack,
   timeSec: number,
 ): { chord: ChordSlot; chordIndex: number; barInCycle: number; beatInBar: number } {
-  const bpm = Math.max(30, track.bpm || 90);
-  const beatDur = 60 / bpm;
-  const elapsed = Math.max(0, timeSec - (track.firstBeatSec ?? 0));
-  const totalBeats = elapsed / beatDur;
+  const totalBeats = Math.max(0, timeToBeat(track, timeSec));
   const cycleBars = Math.max(1, track.totalBars);
   const absBar = Math.floor(totalBeats / 4);
   const barInCycle = ((absBar % cycleBars) + cycleBars) % cycleBars;

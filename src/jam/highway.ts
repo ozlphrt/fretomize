@@ -1,6 +1,6 @@
 import { positionsForPitchClass, type Position, type Tuning } from '../music/fretboard';
 import { pitchClass } from '../music/notes';
-import { chordAtTime, type ChordSlot, type JamTrack } from './tracks';
+import { beatToTime, chordAtTime, type ChordSlot, type JamTrack } from './tracks';
 
 export type HighwayDensity = 'chill' | 'pocket' | 'pro';
 export type HighwayPattern = 'groove' | 'roots' | 'fifths' | 'octaves' | 'triads' | 'sevenths';
@@ -42,11 +42,13 @@ export interface HighwayHitResult {
   targetNote?: HighwayNote;
 }
 
-export const HIGHWAY_WINDOW_MS = 260;
-export const PERFECT_MS = 80;
-export const GREAT_MS = 165;
+export const HIGHWAY_WINDOW_MS = 360;
+export const PERFECT_MS = 95;
+export const GREAT_MS = 200;
 export const LOOKAHEAD_BEATS = 12;
 export const TRAIL_BEATS = 1.15;
+export const PAGE_BARS = 4;
+export const PAGE_BEATS = PAGE_BARS * 4;
 
 export function comboMultiplier(streak: number): number {
   if (streak >= 16) return 4;
@@ -319,16 +321,24 @@ export function generateHighwayChart(
   const notes: HighwayNote[] = [];
   let prevPos: Position | null = null;
 
-  const totalBarsAvailable = Math.max(2, Math.floor((totalDur - firstBeat) / (beatDur * 4)));
+  const maxBarsByMap =
+    track.beatTimes && track.beatTimes.length >= 8
+      ? Math.max(2, Math.floor(track.beatTimes.length / 4))
+      : Infinity;
+  const totalBarsAvailable = Math.min(
+    maxBarsByMap,
+    Math.max(2, Math.floor((totalDur - firstBeat) / (beatDur * 4)) + 2),
+  );
   for (let bar = 1; bar < totalBarsAvailable; bar++) {
-    const barTimeSec = firstBeat + bar * 4 * beatDur;
+    const barTimeSec = beatToTime(track, bar * 4);
+    const nextBarTimeSec = beatToTime(track, (bar + 1) * 4);
     const { chord, barInCycle } = chordAtTime(track, barTimeSec + 0.01);
-    const { chord: nextChord } = chordAtTime(track, barTimeSec + 4 * beatDur + 0.01);
+    const { chord: nextChord } = chordAtTime(track, nextBarTimeSec + 0.01);
 
     for (let tIdx = 0; tIdx < templates.length; tIdx++) {
       const tpl = templates[tIdx];
       const beatIndex = bar * 4 + tpl.offsetBeat;
-      const timeSec = firstBeat + beatIndex * beatDur;
+      const timeSec = beatToTime(track, beatIndex);
       if (timeSec + 0.25 >= totalDur) break;
 
       const { pc, role, octaveHint } = tpl.pickTarget(chord, nextChord, track, bar);
@@ -399,7 +409,7 @@ export function gradeHighwayPlay(inp: GradeHighwayInput): HighwayHitResult | nul
   if (hit) {
     const absCents = Math.abs(inp.cents);
     const mult = comboMultiplier(inp.streak + 1);
-    if (hit.absMs <= PERFECT_MS && absCents <= 22) {
+    if (hit.absMs <= PERFECT_MS && absCents <= 25) {
       return {
         grade: 'perfect',
         timingTag: 'ON TIME',
@@ -410,7 +420,7 @@ export function gradeHighwayPlay(inp: GradeHighwayInput): HighwayHitResult | nul
         targetNote: hit.note,
       };
     }
-    if (hit.absMs <= GREAT_MS && absCents <= 35) {
+    if (hit.absMs <= GREAT_MS && absCents <= 38) {
       return {
         grade: 'great',
         timingTag: hit.absMs <= 55 ? 'ON TIME' : hit.offsetMs < 0 ? 'EARLY' : 'LATE',

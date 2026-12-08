@@ -23,6 +23,7 @@ export class AudioEngine {
   private lp1: BiquadFilterNode | null = null;
   private lp2: BiquadFilterNode | null = null;
   private listeners = new Set<Listener>();
+  private sessionGen = 0;
 
   static async listInputs(): Promise<MediaDeviceInfo[]> {
     const devs = await navigator.mediaDevices.enumerateDevices();
@@ -51,9 +52,10 @@ export class AudioEngine {
     this.node?.port.postMessage({ mode });
   }
 
-  async start(deviceId?: string, mode: EngineMode = 'bass'): Promise<void> {
+  async start(deviceId?: string, mode: EngineMode = 'bass'): Promise<number> {
     await this.stop();
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const gen = ++this.sessionGen;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
         echoCancellation: false,
@@ -61,32 +63,61 @@ export class AudioEngine {
         autoGainControl: false,
       },
     });
-    this.ctx = new AudioContext({ latencyHint: 'interactive' });
-    await this.ctx.audioWorklet.addModule(workletUrl);
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    const lp1 = this.ctx.createBiquadFilter();
-    lp1.type = 'lowpass';
-    lp1.Q.value = 0.7;
-    const lp2 = this.ctx.createBiquadFilter();
-    lp2.type = 'lowpass';
-    lp2.Q.value = 0.7;
-    this.hp = hp;
-    this.lp1 = lp1;
-    this.lp2 = lp2;
-    this.applyFilters(mode);
+    if (gen !== this.sessionGen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return 0;
+    }
 
-    this.node = new AudioWorkletNode(this.ctx, 'fretomize-analyser', {
-      numberOfOutputs: 0,
-      processorOptions: { mode },
-    });
-    this.node.port.onmessage = (e: MessageEvent<Omit<Frame, 't'>>) => {
-      const frame: Frame = { t: performance.now(), ...e.data };
-      this.listeners.forEach((l) => l(frame));
-    };
-    src.connect(hp).connect(lp1).connect(lp2).connect(this.node);
-    await this.ctx.resume();
+    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    try {
+      await ctx.audioWorklet.addModule(workletUrl);
+      if (gen !== this.sessionGen) {
+        stream.getTracks().forEach((t) => t.stop());
+        if (ctx.state !== 'closed') await ctx.close().catch(() => {});
+        return 0;
+      }
+
+      this.stream = stream;
+      this.ctx = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      const lp1 = ctx.createBiquadFilter();
+      lp1.type = 'lowpass';
+      lp1.Q.value = 0.7;
+      const lp2 = ctx.createBiquadFilter();
+      lp2.type = 'lowpass';
+      lp2.Q.value = 0.7;
+      this.hp = hp;
+      this.lp1 = lp1;
+      this.lp2 = lp2;
+      this.applyFilters(mode);
+
+      const node = new AudioWorkletNode(ctx, 'fretomize-analyser', {
+        numberOfOutputs: 0,
+        processorOptions: { mode },
+      });
+      node.port.onmessage = (e: MessageEvent<Omit<Frame, 't'>>) => {
+        const frame: Frame = { t: performance.now(), ...e.data };
+        this.listeners.forEach((l) => l(frame));
+      };
+      this.node = node;
+      src.connect(hp).connect(lp1).connect(lp2).connect(node);
+      await ctx.resume();
+      if (gen !== this.sessionGen) {
+        await this.stop(gen);
+        return 0;
+      }
+      return gen;
+    } catch (e) {
+      if (gen === this.sessionGen) {
+        await this.stop(gen);
+      } else {
+        stream.getTracks().forEach((t) => t.stop());
+        if (ctx.state !== 'closed') await ctx.close().catch(() => {});
+      }
+      throw e;
+    }
   }
 
   subscribe(l: Listener): () => void {
@@ -94,20 +125,37 @@ export class AudioEngine {
     return () => this.listeners.delete(l);
   }
 
-  async stop(): Promise<void> {
-    this.node?.port.close();
-    this.node?.disconnect();
+  async stop(onlyIfGen?: number): Promise<void> {
+    if (onlyIfGen !== undefined && this.sessionGen !== onlyIfGen) return;
+    this.sessionGen++;
+    const node = this.node;
+    const hp = this.hp;
+    const lp1 = this.lp1;
+    const lp2 = this.lp2;
+    const stream = this.stream;
+    const ctx = this.ctx;
+
     this.node = null;
-    this.hp?.disconnect();
-    this.lp1?.disconnect();
-    this.lp2?.disconnect();
     this.hp = null;
     this.lp1 = null;
     this.lp2 = null;
-    this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
-    await this.ctx?.close();
     this.ctx = null;
+
+    try { node?.port.close(); } catch { /* ignore */ }
+    try { node?.disconnect(); } catch { /* ignore */ }
+    try { hp?.disconnect(); } catch { /* ignore */ }
+    try { lp1?.disconnect(); } catch { /* ignore */ }
+    try { lp2?.disconnect(); } catch { /* ignore */ }
+    stream?.getTracks().forEach((t) => t.stop());
+
+    if (ctx && ctx.state !== 'closed') {
+      try {
+        await ctx.close();
+      } catch {
+        // Ignore already-closed AudioContext race
+      }
+    }
   }
 }
 

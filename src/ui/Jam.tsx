@@ -16,12 +16,15 @@ import {
   type HighwayNoteStatus,
   type HighwayPattern,
 } from '../jam/highway';
+import { analyzeAudioBeatMap } from '../jam/beatTracker';
 import {
   JAM_TRACKS,
+  beatToTime,
   chordAtTime,
   evaluateJamNote,
   getTrackUrl,
   pickNextCallout,
+  timeToBeat,
   type JamEvalKind,
   type JamMode,
   type JamTrack,
@@ -113,7 +116,7 @@ export function Jam() {
   const [density, setDensity] = useState<HighwayDensity>('pocket');
   const [pattern, setPattern] = useState<HighwayPattern>('groove');
   const [strictOctave, setStrictOctave] = useState<boolean>(false);
-  const [hideFrets, setHideFrets] = useState<boolean>(false);
+  const [tabsMode, setTabsMode] = useState<boolean>(false);
   const [stringFilter, setStringFilter] = useState<number>(-1);
   const [guideOn, setGuideOn] = useState<boolean>(true);
   const [bassCut, setBassCut] = useState<boolean>(tuning.category === 'bass');
@@ -125,6 +128,14 @@ export function Jam() {
   const track = useMemo(
     () => allTracks.find((t) => t.id === trackId) ?? JAM_TRACKS[0],
     [allTracks, trackId],
+  );
+  const [beatShiftMap, setBeatShiftMap] = useState<Record<string, number>>({});
+  const effectiveTrack = useMemo(
+    () => ({
+      ...track,
+      beatShiftSec: beatShiftMap[track.id] ?? 0,
+    }),
+    [track, beatShiftMap],
   );
   const isCustom = track.id.startsWith('custom-');
 
@@ -150,8 +161,8 @@ export function Jam() {
   } | null>(null);
 
   const highwayNotes: HighwayNote[] = useMemo(
-    () => generateHighwayChart(track, tuning, density, stringFilter, playerState.duration || 120, 12, pattern),
-    [track, tuning, density, stringFilter, playerState.duration, pattern],
+    () => generateHighwayChart(effectiveTrack, tuning, density, stringFilter, playerState.duration || 120, 12, pattern),
+    [effectiveTrack, tuning, density, stringFilter, playerState.duration, pattern],
   );
   const [noteStates, setNoteStates] = useState<Record<string, HighwayNoteStatus>>({});
   const noteStatesRef = useRef<Record<string, HighwayNoteStatus>>({});
@@ -162,7 +173,9 @@ export function Jam() {
   const [activeLaneFlash, setActiveLaneFlash] = useState<HighwayLaneFlash | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const tapTimesRef = useRef<number[]>([]);
   const lastPluckRef = useRef<{ midi: number; ts: number }>({ midi: -1, ts: 0 });
+  const lastHwHitRef = useRef<{ pc: number; noteId: string; ts: number; minRms: number } | null>(null);
   const lastWrongAtRef = useRef<number>(0);
   const fbSeqRef = useRef<number>(1);
   const prevTimeRef = useRef<number>(0);
@@ -170,10 +183,19 @@ export function Jam() {
   const advanceTimerRef = useRef<number | null>(null);
   const verdictTimerRef = useRef<number | null>(null);
 
-  function pushFeedback(stringIdx: number, grade: HighwayGrade, label: string, flashTone: HighwayLaneFlash['tone']) {
+  function pushFeedback(
+    stringIdx: number,
+    grade: HighwayGrade,
+    label: string,
+    flashTone: HighwayLaneFlash['tone'],
+    beatIndex: number,
+  ) {
     const id = fbSeqRef.current++;
-    setFeedbacks((prev) => [...prev.filter((f) => f.string !== stringIdx).slice(-5), { id, string: stringIdx, grade, label }]);
-    setActiveLaneFlash({ string: stringIdx, tone: flashTone, seq: id });
+    setFeedbacks((prev) => [
+      ...prev.filter((f) => f.string !== stringIdx).slice(-5),
+      { id, string: stringIdx, grade, label, beatIndex },
+    ]);
+    setActiveLaneFlash({ string: stringIdx, tone: flashTone, seq: id, beatIndex });
     window.setTimeout(() => {
       setFeedbacks((prev) => prev.filter((f) => f.id !== id));
     }, 860);
@@ -189,12 +211,14 @@ export function Jam() {
     setActiveLaneFlash(null);
     setVerdict(null);
     lastWrongAtRef.current = 0;
+    lastHwHitRef.current = null;
+    lastPluckRef.current = { midi: -1, ts: 0 };
     highwayOnsetRef.current.reset();
   }
 
   // Latest mutable refs for audio engine callback
   const stateRef = useRef({
-    track,
+    track: effectiveTrack,
     mode,
     calloutPc: callout.pc,
     stringFilter,
@@ -211,7 +235,7 @@ export function Jam() {
     voiceURI: settings.voiceURI,
   });
   stateRef.current = {
-    track,
+    track: effectiveTrack,
     mode,
     calloutPc: callout.pc,
     stringFilter,
@@ -264,11 +288,11 @@ export function Jam() {
 
   // Refresh callout target when track or string filter changes, and reset Highway chart progress
   useEffect(() => {
-    setCallout(pickNextCallout(track, tuning, null, stringFilter, 12));
+    setCallout(pickNextCallout(effectiveTrack, tuning, null, stringFilter, 12));
     setVerdict(null);
     setDetected(null);
     resetHighwayRun();
-  }, [track.id, tuning, stringFilter, density, pattern]);
+  }, [effectiveTrack.id, effectiveTrack.beatShiftSec, effectiveTrack.beatTimes, effectiveTrack.bpm, tuning, stringFilter, density, pattern]);
 
   // Mark highway notes as missed once past the hit window & reset on loop wrap / backward scrub
   useEffect(() => {
@@ -279,6 +303,8 @@ export function Jam() {
       setNoteStates({});
       setFeedbacks([]);
       lastWrongAtRef.current = 0;
+      lastHwHitRef.current = null;
+      lastPluckRef.current = { midi: -1, ts: 0 };
     }
     prevTimeRef.current = curT;
 
@@ -308,7 +334,7 @@ export function Jam() {
     setHwStats(updatedStats);
 
     const lastMiss = newlyMissed[newlyMissed.length - 1];
-    pushFeedback(lastMiss.string, 'miss', 'MISS', 'bad');
+    pushFeedback(lastMiss.string, 'miss', 'MISS', 'bad', lastMiss.beatIndex);
     setHwBanner({ text: `MISSED ${pcNames[lastMiss.pc]} · Streak reset`, tone: 'bad', grade: 'miss' });
     setVerdict('fail');
     if (verdictTimerRef.current !== null) window.clearTimeout(verdictTimerRef.current);
@@ -327,16 +353,20 @@ export function Jam() {
   // Auto-start mic/instrument detection on mount (matches Tuner behavior)
   useEffect(() => {
     let cancelled = false;
+    let ownedGen = 0;
     const startAuto = async () => {
       try {
         const { deviceId: devId, tuningId: tid } = useSettings.getState();
-        await engine.start(devId || undefined, getTuning(tid).category);
+        const gen = await engine.start(devId || undefined, getTuning(tid).category);
         if (cancelled) {
-          await engine.stop();
+          if (gen > 0) await engine.stop(gen);
           return;
         }
-        setMicRunning(true);
-        setMicError('');
+        if (gen > 0) {
+          ownedGen = gen;
+          setMicRunning(true);
+          setMicError('');
+        }
       } catch (e) {
         if (!cancelled) {
           setMicRunning(false);
@@ -347,7 +377,7 @@ export function Jam() {
     void startAuto();
     return () => {
       cancelled = true;
-      void engine.stop();
+      if (ownedGen > 0) void engine.stop(ownedGen);
     };
   }, []);
 
@@ -363,24 +393,23 @@ export function Jam() {
       const { roomGate, noiseFloor } = useSettings.getState();
       const minRms = onsetMinLevel(noiseFloor, cur.tuning.category, roomGate);
       highwayOnsetRef.current.configure(minRms, onsetRatioForGate(roomGate));
-
-      if (!f.freq || f.rms < minRms || f.clarity < 0.76) {
-        highwayOnsetRef.current.track(f);
-        return;
+      if (lastHwHitRef.current) {
+        lastHwHitRef.current.minRms = Math.min(lastHwHitRef.current.minRms, f.rms);
       }
 
-      const onsetFired = highwayOnsetRef.current.push(f);
-      const { midi, cents } = nearestNote(f.freq, cur.a4);
-      const now = performance.now();
-      const sameRecent =
-        lastPluckRef.current.midi === midi && now - lastPluckRef.current.ts < (cur.mode === 'highway' ? 240 : 420);
-      if (sameRecent && !onsetFired) return;
-      lastPluckRef.current = { midi, ts: now };
-
-      const chordCtx = chordAtTime(cur.track, cur.currentTime);
-      const name = noteWithOctave(midi, cur.accidental);
-
       if (cur.mode === 'highway') {
+        const hwMinRms = minRms * 0.75;
+        const hwMinClarity = cur.tuning.category === 'guitar' ? 0.64 : 0.72;
+        if (!f.freq || f.rms < hwMinRms || f.clarity < hwMinClarity) {
+          highwayOnsetRef.current.track(f);
+          return;
+        }
+
+        const onsetFired = highwayOnsetRef.current.push(f);
+        const { midi, cents } = nearestNote(f.freq, cur.a4);
+        const now = performance.now();
+        const chordCtx = chordAtTime(cur.track, cur.currentTime);
+        const name = noteWithOctave(midi, cur.accidental);
         const chordKind = evaluateJamNote(midi, cur.track, 'chords', cur.calloutPc, chordCtx.chord);
         setDetected((prev) => ({ midi, cents, name, kind: chordKind, seq: (prev?.seq ?? 0) + 1 }));
         if (!cur.playing) return;
@@ -405,7 +434,9 @@ export function Jam() {
           hwStatsRef.current = nextStats;
           setHwStats(nextStats);
           const laneStr = hitRes.targetNote?.string ?? 0;
-          pushFeedback(laneStr, 'wrong', `OFF: ${name.replace(/-?\d+$/, '')}`, 'bad');
+          const approxBeat =
+            hitRes.targetNote?.beatIndex ?? timeToBeat(cur.track, cur.currentTime);
+          pushFeedback(laneStr, 'wrong', `OFF: ${name.replace(/-?\d+$/, '')}`, 'bad', approxBeat);
           setHwBanner({
             text: `OFF PITCH: ${name} (need ${pcNames[hitRes.targetNote?.pc ?? 0]})`,
             tone: 'bad',
@@ -418,6 +449,24 @@ export function Jam() {
         }
 
         if (hitRes.matchedNoteId && hitRes.targetNote) {
+          const prevHit = lastHwHitRef.current;
+          const prematureTail =
+            prevHit !== null &&
+            prevHit.pc === hitRes.targetNote.pc &&
+            now - prevHit.ts < 900 &&
+            hitRes.offsetMs < -60 &&
+            !onsetFired &&
+            f.rms <= prevHit.minRms * 1.12 &&
+            prevHit.minRms >= hwMinRms;
+          if (prematureTail) return;
+
+          lastHwHitRef.current = {
+            pc: hitRes.targetNote.pc,
+            noteId: hitRes.matchedNoteId,
+            ts: now,
+            minRms: f.rms,
+          };
+
           const nextStates: Record<string, HighwayNoteStatus> = {
             ...noteStatesRef.current,
             [hitRes.matchedNoteId]: hitRes.grade as HighwayNoteStatus,
@@ -447,7 +496,7 @@ export function Jam() {
                 : `GOOD · ${hitRes.timingTag ?? ''} +${hitRes.points}`;
           const flashTone: HighwayLaneFlash['tone'] =
             hitRes.grade === 'perfect' ? 'perfect' : hitRes.grade === 'great' ? 'great' : 'good';
-          pushFeedback(hitRes.targetNote.string, hitRes.grade, gradeTitle, flashTone);
+          pushFeedback(hitRes.targetNote.string, hitRes.grade, gradeTitle, flashTone, hitRes.targetNote.beatIndex);
           setHwBanner({
             text: `${name} (${cents >= 0 ? '+' : ''}${Math.round(cents)}c) · ${gradeTitle}`,
             tone: hitRes.grade === 'perfect' ? 'good' : 'mid',
@@ -460,7 +509,20 @@ export function Jam() {
         return;
       }
 
-      if (f.clarity < 0.78) return;
+      if (!f.freq || f.rms < minRms || f.clarity < 0.78) {
+        highwayOnsetRef.current.track(f);
+        return;
+      }
+
+      const onsetFired = highwayOnsetRef.current.push(f);
+      const { midi, cents } = nearestNote(f.freq, cur.a4);
+      const now = performance.now();
+      const sameRecent = lastPluckRef.current.midi === midi && now - lastPluckRef.current.ts < 420;
+      if (sameRecent && !onsetFired) return;
+      lastPluckRef.current = { midi, ts: now };
+
+      const chordCtx = chordAtTime(cur.track, cur.currentTime);
+      const name = noteWithOctave(midi, cur.accidental);
       const kind = evaluateJamNote(midi, cur.track, cur.mode, cur.calloutPc, chordCtx.chord);
       setDetected((prev) => ({
         midi,
@@ -503,8 +565,8 @@ export function Jam() {
         setMicRunning(false);
         setDetected(null);
       } else {
-        await engine.start(settings.deviceId || undefined, tuning.category);
-        setMicRunning(true);
+        const gen = await engine.start(settings.deviceId || undefined, tuning.category);
+        if (gen > 0) setMicRunning(true);
       }
       setMicError('');
     } catch (e) {
@@ -520,6 +582,35 @@ export function Jam() {
     setCustomTracks((prev) => [...prev, custom]);
     setTrackId(custom.id);
     e.target.value = '';
+
+    void (async () => {
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      const tmpCtx = new AC();
+      try {
+        const ab = await file.arrayBuffer();
+        const buf = await tmpCtx.decodeAudioData(ab);
+        const analysis = analyzeAudioBeatMap(buf);
+        setCustomTracks((prev) =>
+          prev.map((t) =>
+            t.id === custom.id
+              ? {
+                  ...t,
+                  bpm: analysis.bpm,
+                  firstBeatSec: analysis.firstBeatSec,
+                  beatTimes: analysis.beatTimes,
+                }
+              : t,
+          ),
+        );
+      } catch {
+        // Keep manual default BPM if custom file analysis fails
+      } finally {
+        await tmpCtx.close().catch(() => {});
+      }
+    })();
   }
 
   function patchCustomTrack(patch: Partial<JamTrack>) {
@@ -539,6 +630,7 @@ export function Jam() {
         return {
           ...t,
           ...patch,
+          ...(patch.bpm !== undefined && patch.beatTimes === undefined ? { beatTimes: undefined } : {}),
           keyLabel: `${rootName} ${t.scaleName.includes('Major') ? 'Major' : 'Minor'}`,
           scalePcs: nextScale,
           chords: [{ name: rootName, rootPc: nextRoot, tones: nextScale.slice(0, 4), bars: 4 }],
@@ -547,10 +639,32 @@ export function Jam() {
     );
   }
 
-  const chordInfo = chordAtTime(track, playerState.currentTime);
+  function handleSyncBeat1() {
+    const curBeat = timeToBeat(track, playerState.currentTime);
+    const nearestBarBeat = Math.max(0, Math.round(curBeat / 4) * 4);
+    const nextShift = playerState.currentTime - beatToTime(track, nearestBarBeat);
+    setBeatShiftMap((prev) => ({ ...prev, [track.id]: nextShift }));
+    resetHighwayRun();
+  }
+
+  function handleTapBpm() {
+    const now = performance.now();
+    const recent = [...tapTimesRef.current.filter((t) => now - t < 2000), now].slice(-5);
+    tapTimesRef.current = recent;
+    if (recent.length >= 2) {
+      const avgMs = (recent[recent.length - 1] - recent[0]) / (recent.length - 1);
+      const tapBpm = Math.round(Math.max(50, Math.min(180, 60000 / avgMs)) * 2) / 2;
+      patchCustomTrack({ bpm: tapBpm });
+    }
+  }
+
+  const chordInfo = chordAtTime(effectiveTrack, playerState.currentTime);
   const nextChordInfo = chordAtTime(
-    track,
-    playerState.currentTime + (60 / Math.max(30, track.bpm || 90)) * 4,
+    effectiveTrack,
+    beatToTime(
+      effectiveTrack,
+      Math.floor(Math.max(0, timeToBeat(effectiveTrack, playerState.currentTime)) / 4) * 4 + 4,
+    ) + 0.01,
   );
   const activeChord = chordInfo.chord;
   const activeRootPc = mode === 'callout' ? callout.pc : activeChord.rootPc;
@@ -674,9 +788,14 @@ export function Jam() {
             <button
               type="button"
               className={`master-key jam-play-btn ${playerState.playing ? 'pause' : 'start'}`}
-              onClick={() =>
-                playerState.playing ? playerRef.current?.pause() : void playerRef.current?.play()
-              }
+              onClick={() => {
+                if (playerState.playing) {
+                  playerRef.current?.pause();
+                } else {
+                  void playerRef.current?.play();
+                  if (!micRunning) void toggleMic();
+                }
+              }}
             >
               {playerState.playing ? 'PAUSE ❚❚' : 'PLAY TRACK ▶'}
             </button>
@@ -726,11 +845,21 @@ export function Jam() {
               type="number"
               min={50}
               max={180}
+              step={0.5}
               value={track.bpm}
               onChange={(e) =>
                 patchCustomTrack({ bpm: Math.max(50, Math.min(180, Number(e.target.value) || 90)) })
               }
             />
+            <button
+              type="button"
+              className="head-key neutral"
+              data-jam-tap-bpm
+              onClick={handleTapBpm}
+              title="Tap repeatedly along with the beat to measure tempo"
+            >
+              TAP BPM
+            </button>
           </div>
         )}
 
@@ -785,7 +914,7 @@ export function Jam() {
                   ) : (
                     <span className="jam-eval idle">
                       {nextPendingNote
-                        ? `Next: ${pcNames[nextPendingNote.pc]} (${stringDisplayName(tuning, nextPendingNote.string)} · ${hideFrets ? 'Blind' : `fret ${nextPendingNote.fret}`})`
+                        ? `Next: ${tabsMode ? `Fret ${nextPendingNote.fret}` : pcNames[nextPendingNote.pc]} (${stringDisplayName(tuning, nextPendingNote.string)} str)`
                         : `Track ready · ${effectiveBpm} BPM`}
                     </span>
                   )
@@ -983,12 +1112,12 @@ export function Jam() {
                       </button>
                       <button
                         type="button"
-                        data-jam-frets
-                        className={`head-toggle ${!hideFrets ? 'on' : ''}`}
-                        title="Show fret numbers inside moving pills or switch to Blind sight-reading"
-                        onClick={() => setHideFrets((v) => !v)}
+                        data-jam-tabs
+                        className={`head-toggle ${tabsMode ? 'on' : ''}`}
+                        title="TABS ON shows fret numbers only; TABS OFF shows note names only"
+                        onClick={() => setTabsMode((v) => !v)}
                       >
-                        {hideFrets ? 'BLIND' : 'FRETS ON'}
+                        {tabsMode ? 'TABS: ON' : 'TABS: OFF'}
                       </button>
                     </>
                   ) : (
@@ -1149,19 +1278,20 @@ export function Jam() {
         <section className="module strip jam-highway-strip">
           <JamHighway
             tuning={tuning}
-            track={track}
+            track={effectiveTrack}
             notes={highwayNotes}
             noteStates={noteStates}
             currentTime={playerState.currentTime}
             speed={speed}
             playing={playerState.playing}
             accidental={settings.accidental}
-            hideFrets={hideFrets}
+            tabsMode={tabsMode}
             stringFilter={stringFilter}
             activeChordName={activeChord.name}
             nextChordName={nextChordInfo.chord.name}
             feedbacks={feedbacks}
             activeLaneFlash={activeLaneFlash}
+            onSyncBeat1={handleSyncBeat1}
           />
         </section>
       ) : (

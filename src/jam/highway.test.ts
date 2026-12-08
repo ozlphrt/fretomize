@@ -108,6 +108,21 @@ describe('jam groove highway chart & grading', () => {
     expect(earlyGreat?.timingTag).toBe('EARLY');
     expect(earlyGreat?.points).toBe(70);
 
+    // Late bass MPM lock-in (+310ms compensated) still scores GOOD / LATE within 360ms window
+    const lateBass = gradeHighwayPlay({
+      notes,
+      states,
+      trackTimeSec: first.timeSec + 0.055 + 0.31,
+      speed: 1,
+      beatOffsetMs: 55,
+      detectedMidi: first.midi,
+      cents: 5,
+      strictOctave: false,
+      streak: 0,
+    });
+    expect(lateBass?.grade).toBe('good');
+    expect(lateBass?.timingTag).toBe('LATE');
+
     // Stray note outside any hit window returns null
     const outside = gradeHighwayPlay({
       notes,

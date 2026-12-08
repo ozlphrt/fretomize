@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { getTuning } from '../music/fretboard';
 import {
   JAM_TRACKS,
+  beatToTime,
   chordAtTime,
   evaluateJamNote,
   getTrackUrl,
   pickNextCallout,
+  timeToBeat,
 } from './tracks';
 
 const BASS = getTuning('bass4-standard');
@@ -62,5 +64,19 @@ describe('jam tracks & harmonic evaluator', () => {
   it('builds safe URLs for bundled slugs and passes blob URLs through unchanged', () => {
     expect(getTrackUrl('track1-neosoul-c-85.mp3')).toContain('tracks/track1-neosoul-c-85.mp3');
     expect(getTrackUrl('blob:http://localhost:5174/1234')).toBe('blob:http://localhost:5174/1234');
+  });
+
+  it('round-trips beatToTime and timeToBeat accurately across early and late bars', () => {
+    const blues = { ...JAM_TRACKS[2], beatShiftSec: 0.12 };
+    for (const beat of [0, 3.5, 16, 64.25, 200.5]) {
+      const t = beatToTime(blues, beat);
+      const back = timeToBeat(blues, t);
+      expect(Math.abs(back - beat)).toBeLessThan(0.002);
+    }
+    // Check Beat 200 matches Bar 51 (index 200) inside the beat map + beatShiftSec
+    expect(beatToTime(blues, 200)).toBeCloseTo(
+      (JAM_TRACKS[2].beatTimes?.[200] ?? 0) + 0.12,
+      3,
+    );
   });
 });
