@@ -1209,69 +1209,6 @@ export function Jam() {
             </div>
           </div>
         </div>
-
-        <div className="jam-mixer-bar">
-          <div className="jam-mix-ctrl">
-            <span className="klabel">INPUT</span>
-            <button
-              type="button"
-              className={`slide-sw ${micRunning ? 'on' : ''}`}
-              aria-label="Toggle instrument input"
-              onClick={() => void toggleMic()}
-            >
-              <span className="slide-led" />
-              <span className="slide-thumb"><i /><i /><i /></span>
-            </button>
-            <span className="jam-mix-val">{micRunning ? 'ON' : 'OFF'}</span>
-          </div>
-
-          <div className="jam-mix-ctrl">
-            <span className="klabel">BASS CUT</span>
-            <button
-              type="button"
-              className={`slide-sw ${bassCut ? 'on' : ''}`}
-              aria-label="Toggle 165Hz bass-cut filter"
-              title="Carves frequencies below 165 Hz out of the backing track for clean bass practice"
-              onClick={() => setBassCut((b) => !b)}
-            >
-              <span className="slide-led" />
-              <span className="slide-thumb"><i /><i /><i /></span>
-            </button>
-            <span className="jam-mix-val">{bassCut ? '165Hz CUT' : 'FULL MIX'}</span>
-          </div>
-
-          <div className="jam-mix-ctrl jam-vol-ctrl">
-            <span className="klabel">TRACK VOL</span>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.02}
-              value={volume}
-              aria-label="Backing track volume"
-              onChange={(e) => setVolume(Number(e.target.value))}
-            />
-            <span className="jam-mix-val">{Math.round(volume * 100)}%</span>
-          </div>
-
-          <div className="jam-mix-ctrl">
-            <span className="klabel">VOICE</span>
-            <button
-              type="button"
-              className={`head-toggle ${voiceOn ? 'on' : ''}`}
-              onClick={() => {
-                if (voiceOn) stopSpeech();
-                setVoiceOn((v) => !v);
-              }}
-            >
-              {voiceOn ? 'SPEAK ON' : 'MUTED'}
-            </button>
-          </div>
-
-          {(micError || playerState.error) && (
-            <span className="jam-err">{micError || playerState.error}</span>
-          )}
-        </div>
       </section>
 
       {mode === 'highway' ? (
@@ -1309,6 +1246,69 @@ export function Jam() {
           />
         </section>
       )}
+
+      <section className="module jam-mixer-bar">
+        <div className="jam-mix-ctrl">
+          <span className="klabel">INPUT</span>
+          <button
+            type="button"
+            className={`slide-sw ${micRunning ? 'on' : ''}`}
+            aria-label="Toggle instrument input"
+            onClick={() => void toggleMic()}
+          >
+            <span className="slide-led" />
+            <span className="slide-thumb"><i /><i /><i /></span>
+          </button>
+          <span className="jam-mix-val">{micRunning ? 'ON' : 'OFF'}</span>
+        </div>
+
+        <div className="jam-mix-ctrl">
+          <span className="klabel">BASS CUT</span>
+          <button
+            type="button"
+            className={`slide-sw ${bassCut ? 'on' : ''}`}
+            aria-label="Toggle 165Hz bass-cut filter"
+            title="Carves frequencies below 165 Hz out of the backing track for clean bass practice"
+            onClick={() => setBassCut((b) => !b)}
+          >
+            <span className="slide-led" />
+            <span className="slide-thumb"><i /><i /><i /></span>
+          </button>
+          <span className="jam-mix-val">{bassCut ? '165Hz CUT' : 'FULL MIX'}</span>
+        </div>
+
+        <div className="jam-mix-ctrl jam-vol-ctrl">
+          <span className="klabel">TRACK VOL</span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.02}
+            value={volume}
+            aria-label="Backing track volume"
+            onChange={(e) => setVolume(Number(e.target.value))}
+          />
+          <span className="jam-mix-val">{Math.round(volume * 100)}%</span>
+        </div>
+
+        <div className="jam-mix-ctrl">
+          <span className="klabel">VOICE</span>
+          <button
+            type="button"
+            className={`head-toggle ${voiceOn ? 'on' : ''}`}
+            onClick={() => {
+              if (voiceOn) stopSpeech();
+              setVoiceOn((v) => !v);
+            }}
+          >
+            {voiceOn ? 'SPEAK ON' : 'MUTED'}
+          </button>
+        </div>
+
+        {(micError || playerState.error) && (
+          <span className="jam-err">{micError || playerState.error}</span>
+        )}
+      </section>
     </div>
   );
 }

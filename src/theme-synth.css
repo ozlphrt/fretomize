@@ -9478,6 +9478,17 @@ button.top-lvl-screen {
   box-shadow: inset 0 .12rem .36rem #000, 0 .14rem .32rem rgba(0, 0, 0, .5);
 }
 
+.rack.jam-console > .module.jam-mixer-bar {
+  width: 100%;
+  max-width: none !important;
+  flex: none;
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: space-between;
+  padding: .48rem 1.35rem !important;
+}
+
 .jam-mix-ctrl {
   display: flex;
   align-items: center;
