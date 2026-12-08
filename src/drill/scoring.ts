@@ -1,3 +1,4 @@
+import { foldOctaveJitter } from '../audio/roomFilter';
 import { freqToMidi, pitchClass } from '../music/notes';
 
 export interface ScoreFrame {
@@ -108,7 +109,7 @@ export function scoreAttempt(inp: AttemptInput): AttemptResult {
     return base;
   }
 
-  const midis = pitched.map((f) => freqToMidi(f.freq!, a4));
+  const midis = foldOctaveJitter(pitched.map((f) => freqToMidi(f.freq!, a4)));
   const med = median(midis);
 
   // nearest midi with target pitch class (or the exact target position)
@@ -119,10 +120,10 @@ export function scoreAttempt(inp: AttemptInput): AttemptResult {
   if (exact) {
     cand = inp.targetMidi!;
     // Sub-52 Hz acoustic/laptop mic safeguard:
-    // Built-in laptop and phone mics physically roll off below ~65 Hz, so open E1 (MIDI 28, 41.2 Hz),
-    // F1 (MIDI 29, 43.7 Hz), F#1 (30), and G1 (31, 49 Hz) often arrive exclusively via their 2nd harmonic
-    // (MIDI + 12 = E2/F2/F#2/G2) even when played on the right low fret. Credit the note cleanly!
-    if (inp.targetMidi! <= 31 && Math.abs(med - (inp.targetMidi! + 12)) <= 0.6) {
+    // Built-in laptop and phone mics physically roll off below ~65 Hz, so E1 (28),
+    // F1 (29), F#1 (30), G1 (31), and G#1 (32) often arrive via their 2nd harmonic
+    // (MIDI + 12 = E2..G#2) even when played on the right low fret. Credit the note cleanly!
+    if (inp.targetMidi! <= 32 && Math.abs(med - (inp.targetMidi! + 12)) <= 0.6) {
       cand = inp.targetMidi! + 12;
       micOctaveCompensated = true;
     }

@@ -187,4 +187,42 @@ describe('roomFilter — speech vs plucked-note rejection', () => {
       ).toEqual({ reject: true, reason: 'unpitched' });
     }
   });
+
+  it('accepts fretted low-E F#1 and G#1 bouncing between fundamental and 2nd harmonic', () => {
+    for (const midi of [30, 32]) {
+      const bounceFrames: ScoreFrame[] = [
+        { t: t0, freq: null, clarity: 0.2, rms: 0.08 },
+        ...Array.from({ length: 8 }, (_, i) => ({
+          t: t0 + 70 + i * 25,
+          freq: midiToFreq(i % 2 === 0 ? midi : midi + 12),
+          clarity: 0.68,
+          rms: 0.06,
+        })),
+      ];
+      expect(
+        classifyRoomNoise({
+          frames: bounceFrames,
+          onsetT: t0,
+          a4: 440,
+          midiRange: [28, 55],
+          mode: 'bass',
+          roomGate: 'normal',
+          targetMidi: midi,
+        }),
+      ).toEqual({ reject: false });
+
+      const noisyBounce = bounceFrames.map((f, i) => (i === 0 ? f : { ...f, clarity: 0.74 }));
+      expect(
+        classifyRoomNoise({
+          frames: noisyBounce,
+          onsetT: t0,
+          a4: 440,
+          midiRange: [28, 55],
+          mode: 'bass',
+          roomGate: 'noisy',
+          targetMidi: midi,
+        }),
+      ).toEqual({ reject: false });
+    }
+  });
 });

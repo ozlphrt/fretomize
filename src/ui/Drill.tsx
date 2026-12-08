@@ -3,7 +3,7 @@ import { engine } from '../audio/engine';
 import { MET_SOUNDS, metronome } from '../audio/metronome';
 import { runBeatSyncCalibration } from '../audio/beatSync';
 import { OnsetDetector } from '../audio/onset';
-import { classifyRoomNoise, onsetRatioForGate, ROOM_GATES } from '../audio/roomFilter';
+import { classifyRoomNoise, foldOctaveJitter, onsetRatioForGate, ROOM_GATES } from '../audio/roomFilter';
 import { playHit, playLevelComplete, playMiss, playReferenceNote, playStageChange } from '../audio/sfx';
 import { formatSpokenCue, pickCoachFeedback, speakCue, speechSupported, stopSpeech, subscribeVoices } from '../audio/speech';
 import { initialRhythmStage, nextAdaptiveStage, type RhythmStage } from '../drill/adaptive';
@@ -73,6 +73,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const selected = groupLevels.find((l) => l.id === settings.selectedLevelId)
     ?? groupLevels.find((l) => (free || isUnlocked(l, settings.progress, levels)) && !settings.progress[l.id]?.passed)
     ?? groupLevels[0]
+    ?? levels[0]
     ?? null;
 
   const scoredRef = useRef<AttemptResult[]>([]);
@@ -492,11 +493,11 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         } else {
           const pitched = r.frames.filter((fr) => fr.freq && fr.t - r.onsetT >= 60);
           if (pitched.length >= 2) {
-            const sorted = pitched.map((fr) => freqToMidi(fr.freq!, cfg.a4)).sort((a, b) => a - b);
+            const sorted = foldOctaveJitter(pitched.map((fr) => freqToMidi(fr.freq!, cfg.a4))).sort((a, b) => a - b);
             const med = sorted[sorted.length >> 1];
             const exact = r.midi !== undefined && (cfg.strictOctave || r.forceStrictOctave);
             const ok = exact
-              ? Math.abs(med - r.midi!) <= 0.6 || (r.midi! <= 31 && Math.abs(med - (r.midi! + 12)) <= 0.6)
+              ? Math.abs(med - r.midi!) <= 0.6 || (r.midi! <= 32 && Math.abs(med - (r.midi! + 12)) <= 0.6)
               : pitchClass(med) === r.pc && Math.abs(med - Math.round(med)) <= 0.6;
             const v: 'pass' | 'fail' = ok ? 'pass' : 'fail';
             if (r.liveVerdict !== v) {
@@ -1197,7 +1198,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       };
     }
     if (!activeLevel) {
-      return { cap: 'SESSION BRIEF', primary: 'Choose a level in CONTROLS', tone: 'neutral' };
+      return { cap: 'SESSION BRIEF', primary: 'Select a lesson or trial above', tone: 'neutral' };
     }
     if (!selOpen) {
       const reqLv = activeLevel.requires ? levels.find((l) => l.id === activeLevel.requires) : null;

@@ -64,15 +64,29 @@ describe('scoreAttempt', () => {
     expect(r.pass).toBe(true);
     expect(r.octaveOk).toBe(false);
   });
-  it('credits open E1 and 1st-fret F1 when a small mic only captures the 2nd harmonic', () => {
-    // Target E1 (28), mic heard pure E2 (40); target F1 (29), mic heard pure F2 (41)
+  it('credits open E1, F1, and G#1 when a small mic only captures the 2nd harmonic', () => {
+    // Target E1 (28), mic heard pure E2 (40); F1 (29)->F2 (41); G#1 (32)->G#2 (44)
     const eRes = scoreAttempt({ ...common, frames: frames(40), targetPc: 4, targetMidi: 28 });
     const fRes = scoreAttempt({ ...common, frames: frames(41), targetPc: 5, targetMidi: 29 });
+    const gsRes = scoreAttempt({ ...common, frames: frames(44), targetPc: 8, targetMidi: 32 });
     expect(eRes.pass).toBe(true);
     expect(fRes.pass).toBe(true);
+    expect(gsRes.pass).toBe(true);
     // Conversely, when targeting 12th-fret E2 (40), playing E1 (28) does NOT pass strict octave
     const rev = scoreAttempt({ ...common, frames: frames(28), targetPc: 4, targetMidi: 40 });
     expect(rev.pass).toBe(false);
+  });
+  it('folds 50/50 fundamental and 2nd-harmonic splits for F#1 cleanly without C2 median drift', () => {
+    const splitFrames: ScoreFrame[] = Array.from({ length: 12 }, (_, i) => ({
+      t: 1000 + i * 20,
+      freq: midiToFreq(i % 2 === 0 ? 30 : 42),
+      clarity: 0.74,
+      rms: 0.08,
+    }));
+    const res = scoreAttempt({ ...common, frames: splitFrames, targetPc: 6, targetMidi: 30 });
+    expect(res.pass).toBe(true);
+    expect(res.pitchClassOk).toBe(true);
+    expect(Math.round(res.detectedMidi ?? 0)).toBe(30);
   });
   it('handles no pitched frames', () => {
     const r = scoreAttempt({ ...common, frames: [], targetPc: 9 });

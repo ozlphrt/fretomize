@@ -401,7 +401,7 @@ export function gradeHighwayPlay(inp: GradeHighwayInput): HighwayHitResult | nul
     if (!inp.strictOctave) return detPc === note.pc;
     return (
       Math.abs(inp.detectedMidi - note.midi) <= 0.65 ||
-      (note.midi <= 31 && Math.abs(inp.detectedMidi - (note.midi + 12)) <= 0.65)
+      (note.midi <= 32 && Math.abs(inp.detectedMidi - (note.midi + 12)) <= 0.65)
     );
   };
 

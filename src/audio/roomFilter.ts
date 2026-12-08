@@ -52,6 +52,38 @@ const median = (a: number[]): number => {
 };
 
 /**
+ * Normalize frames that bounce +-12 semitones between fundamental and 2nd harmonic
+ * (common on thick fretted low-E strings like F1/F#1/G1/G#1) to the dominant lower octave
+ * while leaving gliding vocal pitch curves unchanged.
+ */
+export function foldOctaveJitter(midis: number[]): number[] {
+  if (midis.length < 2) return midis;
+  let bestAnchor = midis[0];
+  let bestCount = -1;
+
+  for (const m of midis) {
+    let cnt = 0;
+    for (const x of midis) {
+      if (Math.abs(x - m) <= 0.7 || Math.abs(x - (m + 12)) <= 0.7 || Math.abs(x - (m - 12)) <= 0.7) {
+        cnt += 1;
+      }
+    }
+    if (cnt > bestCount || (cnt === bestCount && m < bestAnchor)) {
+      bestCount = cnt;
+      bestAnchor = m;
+    }
+  }
+
+  if (bestCount < Math.ceil(midis.length * 0.5)) return midis;
+
+  return midis.map((x) => {
+    if (Math.abs(x - (bestAnchor + 12)) <= 0.7) return x - 12;
+    if (Math.abs(x - (bestAnchor - 12)) <= 0.7) return x + 12;
+    return x;
+  });
+}
+
+/**
  * Separate steady plucked strings from human speech, laughter, and room bumps.
  * Speech constantly glides across pitch contours and breaks on consonants, while
  * fretted/open notes lock onto a steady fundamental with sustained clarity.
@@ -66,10 +98,11 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
     return { reject: false };
   }
 
-  const midis = pitched.map((f) => freqToMidi(f.freq!, inp.a4));
+  const rawMidis = pitched.map((f) => freqToMidi(f.freq!, inp.a4));
+  const midis = foldOctaveJitter(rawMidis);
   const med = median(midis);
   const [lo, hi] = inp.midiRange;
-  const effectiveHi = inp.targetMidi !== undefined && inp.targetMidi <= 31 ? Math.max(hi, inp.targetMidi + 12) : hi;
+  const effectiveHi = inp.targetMidi !== undefined && inp.targetMidi <= 32 ? Math.max(hi, inp.targetMidi + 12) : hi;
   if (med < lo - 1.5 || med > effectiveHi + 2.5) {
     return { reject: true, reason: 'out-of-range' };
   }
@@ -97,6 +130,7 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
   let curRun = 0;
   let prevSteadyMidi: number | null = null;
   let prevPitchedMidi: number | null = null;
+  let pitchedIdx = 0;
   const stepDeltas: number[] = [];
 
   for (const f of postAttack) {
@@ -106,7 +140,7 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
       prevPitchedMidi = null;
       continue;
     }
-    const m = freqToMidi(f.freq, inp.a4);
+    const m = midis[pitchedIdx++];
     if (prevPitchedMidi !== null) {
       stepDeltas.push(Math.abs(m - prevPitchedMidi) * 100);
     }
@@ -133,8 +167,8 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
   const maxClarity = Math.max(...inliers.map((f) => f.clarity));
   const minPeakClarity =
     inp.roomGate === 'noisy'
-      ? inp.mode === 'guitar' ? 0.74 : 0.80
-      : inp.mode === 'guitar' ? 0.67 : 0.74;
+      ? inp.mode === 'guitar' ? 0.74 : 0.72
+      : inp.mode === 'guitar' ? 0.67 : 0.66;
   if (maxClarity < minPeakClarity) {
     return { reject: true, reason: 'low-clarity' };
   }

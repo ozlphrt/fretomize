@@ -50,6 +50,15 @@ describe('MPM pitch detection', () => {
     expect(r).not.toBeNull();
     expect(Math.abs(centsOff(r!.freq, 82.41))).toBeLessThan(5);
   });
+  it('recovers fretted F#1 (46.25 Hz) and G#1 (51.91 Hz) with harmonics and 50 Hz hum', () => {
+    for (const f of [46.25, 51.91]) {
+      const sig = tone(f, sr, 6144, [0.35, 1.0, 0.7, 0.4]);
+      for (let i = 0; i < sig.length; i++) sig[i] += 0.08 * Math.sin((2 * Math.PI * 50 * i) / sr);
+      const r = detectPitchDecimated(sig, sr, 4, 28, 1000, 0.66);
+      expect(r).not.toBeNull();
+      expect(Math.abs(centsOff(r!.freq, f))).toBeLessThan(10);
+    }
+  });
   it('returns null for silence', () => {
     expect(detectPitch(new Float32Array(4096), sr)).toBeNull();
   });

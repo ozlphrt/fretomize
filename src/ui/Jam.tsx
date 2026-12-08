@@ -399,7 +399,7 @@ export function Jam() {
 
       if (cur.mode === 'highway') {
         const hwMinRms = minRms * 0.75;
-        const hwMinClarity = cur.tuning.category === 'guitar' ? 0.64 : 0.72;
+        const hwMinClarity = cur.tuning.category === 'guitar' ? 0.64 : 0.66;
         if (!f.freq || f.rms < hwMinRms || f.clarity < hwMinClarity) {
           highwayOnsetRef.current.track(f);
           return;

@@ -12,7 +12,7 @@ interface ModeConfig {
 }
 
 const MODES: Record<EngineMode, ModeConfig> = {
-  bass: { winLen: 6144, decimate: 4, minFreq: 28, maxFreq: 1000, clarity: 0.75, rmsGate: 0.0025 },
+  bass: { winLen: 6144, decimate: 4, minFreq: 28, maxFreq: 1000, clarity: 0.66, rmsGate: 0.0025 },
   guitar: { winLen: 3072, decimate: 2, minFreq: 65, maxFreq: 1400, clarity: 0.64, rmsGate: 0.0014 },
 };
 
