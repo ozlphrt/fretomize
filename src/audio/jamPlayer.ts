@@ -27,6 +27,10 @@ export class JamPlayer {
   private speed = 1;
   private loop = true;
   private currentUrl = '';
+  private clockAnchorMedia = 0;
+  private clockAnchorPerf = 0;
+  private smoothTime = 0;
+  private clockAnchored = false;
   private state: JamPlayerState = {
     playing: false,
     currentTime: 0,
@@ -38,6 +42,13 @@ export class JamPlayer {
   private emit(patch: Partial<JamPlayerState>) {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((l) => l(this.state));
+  }
+
+  private anchorClock(mediaSec: number) {
+    this.clockAnchorMedia = mediaSec;
+    this.smoothTime = mediaSec;
+    this.clockAnchorPerf = typeof performance !== 'undefined' ? performance.now() : 0;
+    this.clockAnchored = true;
   }
 
   private ensureAudio(): HTMLAudioElement | null {
@@ -64,15 +75,18 @@ export class JamPlayer {
       this.emit({ loading: false });
     });
     a.addEventListener('play', () => {
+      this.anchorClock(a.currentTime || 0);
       this.emit({ playing: true, error: '' });
       this.startTick();
     });
     a.addEventListener('pause', () => {
+      this.clockAnchored = false;
       this.emit({ playing: false, currentTime: a.currentTime || 0 });
       this.stopTick();
     });
     a.addEventListener('ended', () => {
       if (!a.loop) {
+        this.clockAnchored = false;
         this.emit({ playing: false, currentTime: a.duration || 0 });
         this.stopTick();
       }
@@ -134,9 +148,27 @@ export class JamPlayer {
         this.raf = null;
         return;
       }
+      const raw = a.currentTime || 0;
+      const dur = Number.isFinite(a.duration) ? a.duration : this.state.duration;
+      const now = performance.now();
+      const pred = this.clockAnchorMedia + ((now - this.clockAnchorPerf) / 1000) * this.speed;
+
+      let next: number;
+      if (!this.clockAnchored || Math.abs(raw - pred) > 0.08) {
+        this.anchorClock(raw);
+        next = raw;
+      } else {
+        next = pred + (raw - pred) * 0.12;
+        if (next < 0) next = 0;
+        if (dur > 0 && next > dur) next = dur;
+        this.clockAnchorMedia = next;
+        this.clockAnchorPerf = now;
+        this.smoothTime = next;
+      }
+
       this.emit({
-        currentTime: a.currentTime || 0,
-        duration: Number.isFinite(a.duration) ? a.duration : this.state.duration,
+        currentTime: next,
+        duration: dur,
       });
       this.raf = window.requestAnimationFrame(tick);
     };
@@ -163,12 +195,14 @@ export class JamPlayer {
   }
 
   load(url: string) {
+    const hadAudio = this.audio !== null;
     const a = this.ensureAudio();
     if (!a) return;
-    if (this.currentUrl === url) return;
+    if (hadAudio && this.currentUrl === url) return;
     const wasPlaying = !a.paused;
     a.pause();
     this.stopTick();
+    this.clockAnchored = false;
     this.currentUrl = url;
     a.src = url;
     a.load();
@@ -206,6 +240,7 @@ export class JamPlayer {
     const maxD = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : sec;
     const clamped = Math.max(0, Math.min(maxD, sec));
     a.currentTime = clamped;
+    this.anchorClock(clamped);
     this.emit({ currentTime: clamped });
   }
 
@@ -231,6 +266,15 @@ export class JamPlayer {
 
   setSpeed(rate: number) {
     const clamped = Math.max(0.5, Math.min(1.5, rate));
+    if (this.audio && !this.audio.paused && this.clockAnchored) {
+      const now = performance.now();
+      const curPred = this.clockAnchorMedia + ((now - this.clockAnchorPerf) / 1000) * this.speed;
+      const dur = Number.isFinite(this.audio.duration) ? this.audio.duration : this.state.duration;
+      const safePred = Math.max(0, dur > 0 ? Math.min(dur, curPred) : curPred);
+      this.anchorClock(safePred);
+    } else if (this.clockAnchored) {
+      this.anchorClock(this.smoothTime);
+    }
     this.speed = clamped;
     if (this.audio) {
       applyPreservesPitch(this.audio, true);
@@ -245,6 +289,7 @@ export class JamPlayer {
 
   dispose() {
     this.stopTick();
+    this.clockAnchored = false;
     if (this.audio) {
       this.audio.pause();
       this.audio.removeAttribute('src');
@@ -267,6 +312,7 @@ export class JamPlayer {
     this.hp1 = null;
     this.hp2 = null;
     this.gain = null;
+    this.currentUrl = '';
     this.listeners.clear();
   }
 }

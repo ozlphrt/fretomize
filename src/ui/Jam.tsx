@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { engine } from '../audio/engine';
 import { JamPlayer, type JamPlayerState } from '../audio/jamPlayer';
+import { OnsetDetector } from '../audio/onset';
+import { onsetRatioForGate } from '../audio/roomFilter';
 import { speakCue, speechSupported, stopSpeech } from '../audio/speech';
+import {
+  HIGHWAY_PATTERNS,
+  HIGHWAY_WINDOW_MS,
+  comboMultiplier,
+  generateHighwayChart,
+  gradeHighwayPlay,
+  type HighwayDensity,
+  type HighwayGrade,
+  type HighwayNote,
+  type HighwayNoteStatus,
+  type HighwayPattern,
+} from '../jam/highway';
 import {
   JAM_TRACKS,
   chordAtTime,
@@ -16,6 +30,7 @@ import { getTuning, positionsForMidi, stringDisplayName, type Position } from '.
 import { FLAT_NAMES, SHARP_NAMES, nearestNote, noteWithOctave, pitchClass } from '../music/notes';
 import { onsetMinLevel, useSettings } from '../store/settings';
 import { Fretboard, type FretMarker } from './Fretboard';
+import { JamHighway, type HighwayFeedbackEvent, type HighwayLaneFlash } from './JamHighway';
 import { SevenSeg } from './SevenSeg';
 
 const SPEEDS = [0.75, 0.85, 1, 1.1] as const;
@@ -62,6 +77,28 @@ const EVAL_COPY: Record<JamEvalKind, { text: string; tone: 'good' | 'mid' | 'bad
   wrong: { text: 'OFF TARGET', tone: 'bad' },
 };
 
+interface HighwayStats {
+  score: number;
+  hits: number;
+  perfects: number;
+  misses: number;
+  streak: number;
+  bestStreak: number;
+  offsetSumMs: number;
+  offsetCount: number;
+}
+
+const EMPTY_HW_STATS: HighwayStats = {
+  score: 0,
+  hits: 0,
+  perfects: 0,
+  misses: 0,
+  streak: 0,
+  bestStreak: 0,
+  offsetSumMs: 0,
+  offsetCount: 0,
+};
+
 export function Jam() {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
@@ -72,7 +109,11 @@ export function Jam() {
   const allTracks = useMemo(() => [...JAM_TRACKS, ...customTracks], [customTracks]);
 
   const [trackId, setTrackId] = useState<string>(JAM_TRACKS[0].id);
-  const [mode, setMode] = useState<JamMode>('callout');
+  const [mode, setMode] = useState<JamMode>('highway');
+  const [density, setDensity] = useState<HighwayDensity>('pocket');
+  const [pattern, setPattern] = useState<HighwayPattern>('groove');
+  const [strictOctave, setStrictOctave] = useState<boolean>(false);
+  const [hideFrets, setHideFrets] = useState<boolean>(false);
   const [stringFilter, setStringFilter] = useState<number>(-1);
   const [guideOn, setGuideOn] = useState<boolean>(true);
   const [bassCut, setBassCut] = useState<boolean>(tuning.category === 'bass');
@@ -108,10 +149,48 @@ export function Jam() {
     seq: number;
   } | null>(null);
 
+  const highwayNotes: HighwayNote[] = useMemo(
+    () => generateHighwayChart(track, tuning, density, stringFilter, playerState.duration || 120, 12, pattern),
+    [track, tuning, density, stringFilter, playerState.duration, pattern],
+  );
+  const [noteStates, setNoteStates] = useState<Record<string, HighwayNoteStatus>>({});
+  const noteStatesRef = useRef<Record<string, HighwayNoteStatus>>({});
+  const [hwStats, setHwStats] = useState<HighwayStats>(EMPTY_HW_STATS);
+  const hwStatsRef = useRef<HighwayStats>(EMPTY_HW_STATS);
+  const [hwBanner, setHwBanner] = useState<{ text: string; tone: 'good' | 'mid' | 'bad'; grade: HighwayGrade } | null>(null);
+  const [feedbacks, setFeedbacks] = useState<HighwayFeedbackEvent[]>([]);
+  const [activeLaneFlash, setActiveLaneFlash] = useState<HighwayLaneFlash | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastPluckRef = useRef<{ midi: number; ts: number }>({ midi: -1, ts: 0 });
+  const lastWrongAtRef = useRef<number>(0);
+  const fbSeqRef = useRef<number>(1);
+  const prevTimeRef = useRef<number>(0);
+  const highwayOnsetRef = useRef(new OnsetDetector());
   const advanceTimerRef = useRef<number | null>(null);
   const verdictTimerRef = useRef<number | null>(null);
+
+  function pushFeedback(stringIdx: number, grade: HighwayGrade, label: string, flashTone: HighwayLaneFlash['tone']) {
+    const id = fbSeqRef.current++;
+    setFeedbacks((prev) => [...prev.filter((f) => f.string !== stringIdx).slice(-5), { id, string: stringIdx, grade, label }]);
+    setActiveLaneFlash({ string: stringIdx, tone: flashTone, seq: id });
+    window.setTimeout(() => {
+      setFeedbacks((prev) => prev.filter((f) => f.id !== id));
+    }, 860);
+  }
+
+  function resetHighwayRun() {
+    noteStatesRef.current = {};
+    hwStatsRef.current = EMPTY_HW_STATS;
+    setNoteStates({});
+    setHwStats(EMPTY_HW_STATS);
+    setHwBanner(null);
+    setFeedbacks([]);
+    setActiveLaneFlash(null);
+    setVerdict(null);
+    lastWrongAtRef.current = 0;
+    highwayOnsetRef.current.reset();
+  }
 
   // Latest mutable refs for audio engine callback
   const stateRef = useRef({
@@ -123,6 +202,11 @@ export function Jam() {
     tuning,
     accidental: settings.accidental,
     currentTime: playerState.currentTime,
+    playing: playerState.playing,
+    speed,
+    beatOffsetMs: settings.beatOffsetMs,
+    strictOctave,
+    highwayNotes,
     voiceOn,
     voiceURI: settings.voiceURI,
   });
@@ -135,6 +219,11 @@ export function Jam() {
     tuning,
     accidental: settings.accidental,
     currentTime: playerState.currentTime,
+    playing: playerState.playing,
+    speed,
+    beatOffsetMs: settings.beatOffsetMs,
+    strictOctave,
+    highwayNotes,
     voiceOn,
     voiceURI: settings.voiceURI,
   };
@@ -173,12 +262,58 @@ export function Jam() {
     setStringFilter((cur) => (cur >= tuning.strings.length ? -1 : cur));
   }, [tuning.id, tuning.strings.length]);
 
-  // Refresh callout target when track or string filter changes
+  // Refresh callout target when track or string filter changes, and reset Highway chart progress
   useEffect(() => {
     setCallout(pickNextCallout(track, tuning, null, stringFilter, 12));
     setVerdict(null);
     setDetected(null);
-  }, [track.id, tuning, stringFilter]);
+    resetHighwayRun();
+  }, [track.id, tuning, stringFilter, density, pattern]);
+
+  // Mark highway notes as missed once past the hit window & reset on loop wrap / backward scrub
+  useEffect(() => {
+    const curT = playerState.currentTime;
+    const prevT = prevTimeRef.current;
+    if (prevT - curT > 1.2) {
+      noteStatesRef.current = {};
+      setNoteStates({});
+      setFeedbacks([]);
+      lastWrongAtRef.current = 0;
+    }
+    prevTimeRef.current = curT;
+
+    if (mode !== 'highway' || !playerState.playing) return;
+    const spd = Math.max(0.25, speed || 1);
+    const newlyMissed: HighwayNote[] = [];
+    for (const n of highwayNotes) {
+      if ((noteStatesRef.current[n.id] ?? 'pending') !== 'pending') continue;
+      const offsetMs = ((curT - n.timeSec) / spd) * 1000 - settings.beatOffsetMs;
+      if (offsetMs > HIGHWAY_WINDOW_MS) {
+        newlyMissed.push(n);
+      }
+    }
+    if (!newlyMissed.length) return;
+
+    const nextStates = { ...noteStatesRef.current };
+    for (const n of newlyMissed) nextStates[n.id] = 'miss';
+    noteStatesRef.current = nextStates;
+    setNoteStates(nextStates);
+
+    const updatedStats: HighwayStats = {
+      ...hwStatsRef.current,
+      misses: hwStatsRef.current.misses + newlyMissed.length,
+      streak: 0,
+    };
+    hwStatsRef.current = updatedStats;
+    setHwStats(updatedStats);
+
+    const lastMiss = newlyMissed[newlyMissed.length - 1];
+    pushFeedback(lastMiss.string, 'miss', 'MISS', 'bad');
+    setHwBanner({ text: `MISSED ${pcNames[lastMiss.pc]} · Streak reset`, tone: 'bad', grade: 'miss' });
+    setVerdict('fail');
+    if (verdictTimerRef.current !== null) window.clearTimeout(verdictTimerRef.current);
+    verdictTimerRef.current = window.setTimeout(() => setVerdict(null), 550);
+  }, [playerState.currentTime, playerState.playing, mode, speed, settings.beatOffsetMs, highwayNotes, pcNames]);
 
   // Speak new callout note when voiceOn & active
   useEffect(() => {
@@ -220,27 +355,113 @@ export function Jam() {
     if (micRunning) engine.setMode(tuning.category);
   }, [micRunning, tuning.category]);
 
-  // Subscribe to pitch frames & evaluate against key / active chord / callout
+  // Subscribe to pitch frames & evaluate against Highway / Chords / Free Jam
   useEffect(() => {
     if (!micRunning) return;
     return engine.subscribe((f) => {
-      if (!f.freq) return;
       const cur = stateRef.current;
       const { roomGate, noiseFloor } = useSettings.getState();
       const minRms = onsetMinLevel(noiseFloor, cur.tuning.category, roomGate);
-      if (f.rms < minRms || f.clarity < 0.78) return;
+      highwayOnsetRef.current.configure(minRms, onsetRatioForGate(roomGate));
 
+      if (!f.freq || f.rms < minRms || f.clarity < 0.76) {
+        highwayOnsetRef.current.track(f);
+        return;
+      }
+
+      const onsetFired = highwayOnsetRef.current.push(f);
       const { midi, cents } = nearestNote(f.freq, cur.a4);
       const now = performance.now();
       const sameRecent =
-        lastPluckRef.current.midi === midi && now - lastPluckRef.current.ts < 420;
-      if (sameRecent) return;
+        lastPluckRef.current.midi === midi && now - lastPluckRef.current.ts < (cur.mode === 'highway' ? 240 : 420);
+      if (sameRecent && !onsetFired) return;
       lastPluckRef.current = { midi, ts: now };
 
       const chordCtx = chordAtTime(cur.track, cur.currentTime);
-      const kind = evaluateJamNote(midi, cur.track, cur.mode, cur.calloutPc, chordCtx.chord);
       const name = noteWithOctave(midi, cur.accidental);
 
+      if (cur.mode === 'highway') {
+        const chordKind = evaluateJamNote(midi, cur.track, 'chords', cur.calloutPc, chordCtx.chord);
+        setDetected((prev) => ({ midi, cents, name, kind: chordKind, seq: (prev?.seq ?? 0) + 1 }));
+        if (!cur.playing) return;
+
+        const hitRes = gradeHighwayPlay({
+          notes: cur.highwayNotes,
+          states: noteStatesRef.current,
+          trackTimeSec: cur.currentTime,
+          speed: cur.speed,
+          beatOffsetMs: cur.beatOffsetMs,
+          detectedMidi: midi,
+          cents,
+          strictOctave: cur.strictOctave,
+          streak: hwStatsRef.current.streak,
+        });
+        if (!hitRes) return;
+
+        if (hitRes.grade === 'wrong') {
+          if (now - lastWrongAtRef.current < 320) return;
+          lastWrongAtRef.current = now;
+          const nextStats = { ...hwStatsRef.current, streak: 0 };
+          hwStatsRef.current = nextStats;
+          setHwStats(nextStats);
+          const laneStr = hitRes.targetNote?.string ?? 0;
+          pushFeedback(laneStr, 'wrong', `OFF: ${name.replace(/-?\d+$/, '')}`, 'bad');
+          setHwBanner({
+            text: `OFF PITCH: ${name} (need ${pcNames[hitRes.targetNote?.pc ?? 0]})`,
+            tone: 'bad',
+            grade: 'wrong',
+          });
+          setVerdict('fail');
+          if (verdictTimerRef.current !== null) window.clearTimeout(verdictTimerRef.current);
+          verdictTimerRef.current = window.setTimeout(() => setVerdict(null), 550);
+          return;
+        }
+
+        if (hitRes.matchedNoteId && hitRes.targetNote) {
+          const nextStates: Record<string, HighwayNoteStatus> = {
+            ...noteStatesRef.current,
+            [hitRes.matchedNoteId]: hitRes.grade as HighwayNoteStatus,
+          };
+          noteStatesRef.current = nextStates;
+          setNoteStates(nextStates);
+
+          const nextStreak = hwStatsRef.current.streak + 1;
+          const nextStats: HighwayStats = {
+            score: hwStatsRef.current.score + hitRes.points,
+            hits: hwStatsRef.current.hits + 1,
+            perfects: hwStatsRef.current.perfects + (hitRes.grade === 'perfect' ? 1 : 0),
+            misses: hwStatsRef.current.misses,
+            streak: nextStreak,
+            bestStreak: Math.max(hwStatsRef.current.bestStreak, nextStreak),
+            offsetSumMs: hwStatsRef.current.offsetSumMs + hitRes.offsetMs,
+            offsetCount: hwStatsRef.current.offsetCount + 1,
+          };
+          hwStatsRef.current = nextStats;
+          setHwStats(nextStats);
+
+          const gradeTitle =
+            hitRes.grade === 'perfect'
+              ? `PERFECT! +${hitRes.points}`
+              : hitRes.grade === 'great'
+                ? `GREAT${hitRes.timingTag && hitRes.timingTag !== 'ON TIME' ? ` · ${hitRes.timingTag}` : ''} +${hitRes.points}`
+                : `GOOD · ${hitRes.timingTag ?? ''} +${hitRes.points}`;
+          const flashTone: HighwayLaneFlash['tone'] =
+            hitRes.grade === 'perfect' ? 'perfect' : hitRes.grade === 'great' ? 'great' : 'good';
+          pushFeedback(hitRes.targetNote.string, hitRes.grade, gradeTitle, flashTone);
+          setHwBanner({
+            text: `${name} (${cents >= 0 ? '+' : ''}${Math.round(cents)}c) · ${gradeTitle}`,
+            tone: hitRes.grade === 'perfect' ? 'good' : 'mid',
+            grade: hitRes.grade,
+          });
+          setVerdict('pass');
+          if (verdictTimerRef.current !== null) window.clearTimeout(verdictTimerRef.current);
+          verdictTimerRef.current = window.setTimeout(() => setVerdict(null), 580);
+        }
+        return;
+      }
+
+      if (f.clarity < 0.78) return;
+      const kind = evaluateJamNote(midi, cur.track, cur.mode, cur.calloutPc, chordCtx.chord);
       setDetected((prev) => ({
         midi,
         cents,
@@ -273,7 +494,7 @@ export function Jam() {
         }, 420);
       }
     });
-  }, [micRunning]);
+  }, [micRunning, pcNames]);
 
   async function toggleMic() {
     try {
@@ -327,8 +548,19 @@ export function Jam() {
   }
 
   const chordInfo = chordAtTime(track, playerState.currentTime);
+  const nextChordInfo = chordAtTime(
+    track,
+    playerState.currentTime + (60 / Math.max(30, track.bpm || 90)) * 4,
+  );
   const activeChord = chordInfo.chord;
   const activeRootPc = mode === 'callout' ? callout.pc : activeChord.rootPc;
+  const nextPendingNote = useMemo(
+    () =>
+      highwayNotes.find(
+        (n) => (noteStates[n.id] ?? 'pending') === 'pending' && n.timeSec >= playerState.currentTime - 0.25,
+      ) ?? highwayNotes[0] ?? null,
+    [highwayNotes, noteStates, playerState.currentTime],
+  );
 
   // Build fretboard highlight positions (guide dots) & live hit/wrong markers
   const highlightPositions = useMemo(() => {
@@ -374,14 +606,21 @@ export function Jam() {
       : 0;
   const effectiveBpm = Math.round(track.bpm * speed);
   const inKeyPct = stats.tries > 0 ? Math.round((stats.inKey / stats.tries) * 100) : null;
+  const hwTotalJudged = hwStats.hits + hwStats.misses;
+  const hwAccuracyPct = hwTotalJudged > 0 ? Math.round((hwStats.hits / hwTotalJudged) * 100) : null;
+  const hwMult = comboMultiplier(hwStats.streak);
+  const hwAvgOffsetMs = hwStats.offsetCount > 0 ? Math.round(hwStats.offsetSumMs / hwStats.offsetCount) : null;
+
   const heroPrimary =
-    mode === 'callout'
-      ? pcNames[callout.pc]
-      : mode === 'chords'
-        ? activeChord.name
-        : detected
-          ? detected.name
-          : pcNames[track.rootPc];
+    mode === 'highway'
+      ? (nextPendingNote ? pcNames[nextPendingNote.pc] : activeChord.name)
+      : mode === 'callout'
+        ? pcNames[callout.pc]
+        : mode === 'chords'
+          ? activeChord.name
+          : detected
+            ? detected.name
+            : pcNames[track.rootPc];
 
   const evalBadge = detected ? EVAL_COPY[detected.kind] : null;
   const statusText = playerState.playing
@@ -502,13 +741,15 @@ export function Jam() {
             <div className="crt-glass">
               <div className="crt-head-row">
                 <span className="crt-cap">
-                  {mode === 'callout'
-                    ? stringFilter >= 0
-                      ? `${stringDisplayName(tuning, stringFilter)} STR · CALLOUT`
-                      : `${track.keyLabel.toUpperCase()} · CALLOUT`
-                    : mode === 'chords'
-                      ? `CHORD TRACKER · BAR ${chordInfo.barInCycle + 1}/${track.totalBars}`
-                      : `${track.scaleName.toUpperCase()}`}
+                  {mode === 'highway'
+                    ? `GROOVE HIGHWAY · BAR ${chordInfo.barInCycle + 1}/${track.totalBars}`
+                    : mode === 'callout'
+                      ? stringFilter >= 0
+                        ? `${stringDisplayName(tuning, stringFilter)} STR · CALLOUT`
+                        : `${track.keyLabel.toUpperCase()} · CALLOUT`
+                      : mode === 'chords'
+                        ? `CHORD TRACKER · BAR ${chordInfo.barInCycle + 1}/${track.totalBars}`
+                        : `${track.scaleName.toUpperCase()}`}
                 </span>
                 <span className="jam-beat-dots" aria-hidden="true">
                   {[0, 1, 2, 3].map((b) => (
@@ -538,7 +779,17 @@ export function Jam() {
               </div>
 
               <div className="jam-crt-foot">
-                {evalBadge ? (
+                {mode === 'highway' ? (
+                  hwBanner ? (
+                    <span className={`jam-eval ${hwBanner.tone}`}>{hwBanner.text}</span>
+                  ) : (
+                    <span className="jam-eval idle">
+                      {nextPendingNote
+                        ? `Next: ${pcNames[nextPendingNote.pc]} (${stringDisplayName(tuning, nextPendingNote.string)} · ${hideFrets ? 'Blind' : `fret ${nextPendingNote.fret}`})`
+                        : `Track ready · ${effectiveBpm} BPM`}
+                    </span>
+                  )
+                ) : evalBadge ? (
                   <span className={`jam-eval ${evalBadge.tone}`}>
                     {detected!.name} ({detected!.cents >= 0 ? '+' : ''}
                     {Math.round(detected!.cents)}c) · {evalBadge.text}
@@ -571,41 +822,83 @@ export function Jam() {
 
           <div className="jam-right-col">
             <div className="jam-tele-row">
-              <div className={`tele-screen jam-tele ${verdict === 'pass' ? 'pass' : ''}`}>
-                <span className="tele-cap">{mode === 'callout' ? 'HITS · STREAK' : 'IN-KEY · STREAK'}</span>
-                <div className={`tele-val ${inKeyPct !== null && inKeyPct >= 75 ? 'ok' : ''}`}>
-                  {mode === 'callout'
-                    ? `${stats.hits} · ${stats.streak}🔥`
-                    : inKeyPct !== null
-                      ? `${inKeyPct}% · ${stats.streak}`
-                      : '--'}
-                </div>
-                <span className="kpi-sub">
-                  {stats.tries > 0 ? `${stats.inKey}/${stats.tries} in scale` : 'Play in the groove'}
-                </span>
-              </div>
+              {mode === 'highway' ? (
+                <>
+                  <div className={`tele-screen jam-tele ${verdict === 'pass' ? 'pass' : ''}`}>
+                    <span className="tele-cap">SCORE</span>
+                    <div className={`tele-val ${hwStats.streak >= 4 ? 'ok' : ''}`} data-testid="hw-score">
+                      {hwStats.score}
+                    </div>
+                    <span className="kpi-sub">
+                      ×{hwMult} · Streak {hwStats.streak} (Best {hwStats.bestStreak})
+                    </span>
+                  </div>
 
-              <div className={`tele-screen jam-tele ${verdict === 'fail' ? 'fail' : ''}`}>
-                <span className="tele-cap">DETECTED</span>
-                <div className={`tele-val ${evalBadge?.tone === 'good' ? 'ok' : evalBadge?.tone === 'bad' ? 'bad' : ''}`}>
-                  {detected ? detected.name : '--'}
-                </div>
-                <span className="kpi-sub">
-                  {detected
-                    ? `${detected.cents >= 0 ? '+' : ''}${Math.round(detected.cents)} ct`
-                    : micRunning
-                      ? 'Listening…'
-                      : 'Mic muted'}
-                </span>
-              </div>
+                  <div className={`tele-screen jam-tele ${verdict === 'fail' ? 'fail' : ''}`}>
+                    <span className="tele-cap">POCKET</span>
+                    <div className={`tele-val ${hwAvgOffsetMs !== null && Math.abs(hwAvgOffsetMs) <= 45 ? 'ok' : ''}`}>
+                      {detected ? detected.name : '--'}
+                    </div>
+                    <span className="kpi-sub">
+                      {hwAvgOffsetMs !== null
+                        ? Math.abs(hwAvgOffsetMs) <= 22
+                          ? 'DEAD ON'
+                          : `${Math.abs(hwAvgOffsetMs)}ms ${hwAvgOffsetMs < 0 ? 'EARLY' : 'LATE'}`
+                        : micRunning
+                          ? `${effectiveBpm} BPM · Listening…`
+                          : 'Mic muted'}
+                    </span>
+                  </div>
 
-              <div className="tele-screen jam-tele">
-                <span className="tele-cap">GROOVE</span>
-                <div className="tele-val">{effectiveBpm} BPM</div>
-                <span className="kpi-sub">
-                  {bassCut ? 'Bass-Cut 165Hz' : 'Full Range'} · {speed}×
-                </span>
-              </div>
+                  <div className="tele-screen jam-tele">
+                    <span className="tele-cap">ACCURACY</span>
+                    <div className={`tele-val ${hwAccuracyPct !== null ? (hwAccuracyPct >= 80 ? 'ok' : hwAccuracyPct < 50 ? 'bad' : '') : ''}`}>
+                      {hwAccuracyPct !== null ? `${hwAccuracyPct}%` : '--'}
+                    </div>
+                    <span className="kpi-sub">
+                      {hwTotalJudged > 0 ? `${hwStats.perfects} perf · ${hwStats.misses} miss` : `${bassCut ? '165Hz Cut' : 'Full Mix'} · ${speed}×`}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className={`tele-screen jam-tele ${verdict === 'pass' ? 'pass' : ''}`}>
+                    <span className="tele-cap">{mode === 'callout' ? 'HITS · STREAK' : 'IN-KEY · STREAK'}</span>
+                    <div className={`tele-val ${inKeyPct !== null && inKeyPct >= 75 ? 'ok' : ''}`}>
+                      {mode === 'callout'
+                        ? `${stats.hits} · ${stats.streak}🔥`
+                        : inKeyPct !== null
+                          ? `${inKeyPct}% · ${stats.streak}`
+                          : '--'}
+                    </div>
+                    <span className="kpi-sub">
+                      {stats.tries > 0 ? `${stats.inKey}/${stats.tries} in scale` : 'Play in the groove'}
+                    </span>
+                  </div>
+
+                  <div className={`tele-screen jam-tele ${verdict === 'fail' ? 'fail' : ''}`}>
+                    <span className="tele-cap">DETECTED</span>
+                    <div className={`tele-val ${evalBadge?.tone === 'good' ? 'ok' : evalBadge?.tone === 'bad' ? 'bad' : ''}`}>
+                      {detected ? detected.name : '--'}
+                    </div>
+                    <span className="kpi-sub">
+                      {detected
+                        ? `${detected.cents >= 0 ? '+' : ''}${Math.round(detected.cents)} ct`
+                        : micRunning
+                          ? 'Listening…'
+                          : 'Mic muted'}
+                    </span>
+                  </div>
+
+                  <div className="tele-screen jam-tele">
+                    <span className="tele-cap">GROOVE</span>
+                    <div className="tele-val">{effectiveBpm} BPM</div>
+                    <span className="kpi-sub">
+                      {bassCut ? 'Bass-Cut 165Hz' : 'Full Range'} · {speed}×
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="notes-bay hero-notes jam-prog-box">
@@ -613,10 +906,10 @@ export function Jam() {
                 <div className="top-seg jam-mode-seg" role="tablist" aria-label="Jam mode">
                   <button
                     type="button"
-                    className={mode === 'callout' ? 'active' : ''}
-                    onClick={() => setMode('callout')}
+                    className={mode === 'highway' ? 'active' : ''}
+                    onClick={() => setMode('highway')}
                   >
-                    KEY CALLOUT
+                    HIGHWAY
                   </button>
                   <button
                     type="button"
@@ -635,6 +928,35 @@ export function Jam() {
                 </div>
 
                 <div className="jam-mode-filters">
+                  {mode === 'highway' && (
+                    <>
+                      <div className="jam-density-seg" role="group" aria-label="Note density">
+                        {(['chill', 'pocket', 'pro'] as const).map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            className={density === d ? 'active' : ''}
+                            onClick={() => setDensity(d)}
+                          >
+                            {d.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        className="jam-mini-select"
+                        data-jam-pattern
+                        aria-label="Highway pattern"
+                        value={pattern}
+                        onChange={(e) => setPattern(e.target.value as HighwayPattern)}
+                      >
+                        {HIGHWAY_PATTERNS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
                   <select
                     className="jam-mini-select"
                     aria-label="String filter"
@@ -648,13 +970,36 @@ export function Jam() {
                       </option>
                     ))}
                   </select>
-                  <button
-                    type="button"
-                    className={`head-toggle ${guideOn ? 'on' : ''}`}
-                    onClick={() => setGuideOn((g) => !g)}
-                  >
-                    GUIDE {guideOn ? 'ON' : 'OFF'}
-                  </button>
+                  {mode === 'highway' ? (
+                    <>
+                      <button
+                        type="button"
+                        data-jam-octave
+                        className={`head-toggle ${strictOctave ? 'on' : ''}`}
+                        title="Toggle between any octave match and exact written octave"
+                        onClick={() => setStrictOctave((v) => !v)}
+                      >
+                        {strictOctave ? 'OCT: EXACT' : 'OCT: ANY'}
+                      </button>
+                      <button
+                        type="button"
+                        data-jam-frets
+                        className={`head-toggle ${!hideFrets ? 'on' : ''}`}
+                        title="Show fret numbers inside moving pills or switch to Blind sight-reading"
+                        onClick={() => setHideFrets((v) => !v)}
+                      >
+                        {hideFrets ? 'BLIND' : 'FRETS ON'}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`head-toggle ${guideOn ? 'on' : ''}`}
+                      onClick={() => setGuideOn((g) => !g)}
+                    >
+                      GUIDE {guideOn ? 'ON' : 'OFF'}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -686,7 +1031,10 @@ export function Jam() {
                   type="button"
                   className="head-key neutral jam-restart-btn"
                   title="Restart track from beginning"
-                  onClick={() => playerRef.current?.seek(0)}
+                  onClick={() => {
+                    playerRef.current?.seek(0);
+                    resetHighwayRun();
+                  }}
                 >
                   ⟲
                 </button>
@@ -797,19 +1145,40 @@ export function Jam() {
         </div>
       </section>
 
-      <section className="module strip">
-        <Fretboard
-          tuning={tuning}
-          highlight={highlightPositions}
-          markers={markers}
-          labels
-          wide
-          accidental={settings.accidental}
-          colorAt={colorAt}
-          activeString={stringFilter >= 0 ? stringFilter : undefined}
-          animKey={detected ? `jam-${detected.seq}` : undefined}
-        />
-      </section>
+      {mode === 'highway' ? (
+        <section className="module strip jam-highway-strip">
+          <JamHighway
+            tuning={tuning}
+            track={track}
+            notes={highwayNotes}
+            noteStates={noteStates}
+            currentTime={playerState.currentTime}
+            speed={speed}
+            playing={playerState.playing}
+            accidental={settings.accidental}
+            hideFrets={hideFrets}
+            stringFilter={stringFilter}
+            activeChordName={activeChord.name}
+            nextChordName={nextChordInfo.chord.name}
+            feedbacks={feedbacks}
+            activeLaneFlash={activeLaneFlash}
+          />
+        </section>
+      ) : (
+        <section className="module strip">
+          <Fretboard
+            tuning={tuning}
+            highlight={highlightPositions}
+            markers={markers}
+            labels
+            wide
+            accidental={settings.accidental}
+            colorAt={colorAt}
+            activeString={stringFilter >= 0 ? stringFilter : undefined}
+            animKey={detected ? `jam-${detected.seq}` : undefined}
+          />
+        </section>
+      )}
     </div>
   );
 }

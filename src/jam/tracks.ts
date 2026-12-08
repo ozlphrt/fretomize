@@ -24,7 +24,7 @@ export interface JamTrack {
   notes?: string;
 }
 
-export type JamMode = 'callout' | 'chords' | 'free';
+export type JamMode = 'highway' | 'callout' | 'chords' | 'free';
 export type JamEvalKind = 'hit' | 'root' | 'chord-tone' | 'in-key' | 'outside' | 'wrong';
 
 export interface CalloutTarget {

@@ -1791,3 +1791,112 @@ html[data-theme="light"] .topbar button.hw-tab.topbar-user-btn.active {
     inset 0 1px 0 rgba(255, 255, 255, .65),
     0 .14rem .26rem rgba(0, 0, 0, .22) !important;
 }
+
+/* ---------- Play-Along JAM Groove Highway (Light Studio) ---------- */
+html[data-theme="light"] .jam-density-seg {
+  border-color: #8a8478;
+  box-shadow: 0 0 0 1px #bdb6a9;
+}
+
+html[data-theme="light"] .module .jam-density-seg button {
+  background: linear-gradient(180deg, #ece9e2, #d1cbc0) !important;
+  color: #24211b !important;
+}
+
+html[data-theme="light"] .module .jam-density-seg button + button {
+  border-left-color: #9d9689 !important;
+}
+
+html[data-theme="light"] .module .jam-density-seg button.active {
+  background: radial-gradient(circle at 50% 35%, #ffeaa8, #f8aa34 56%, #d6680c) !important;
+  color: #281000 !important;
+}
+
+html[data-theme="light"] .hw-topbar {
+  color: #544e44;
+}
+
+html[data-theme="light"] .hw-now-badge {
+  background: #f5dfbb;
+  border-color: #c26f14;
+  color: #572800;
+}
+
+html[data-theme="light"] .hw-now-badge b {
+  color: #7c3500;
+}
+
+html[data-theme="light"] .hw-next-badge {
+  color: #544e44;
+}
+
+html[data-theme="light"] .hw-next-badge b {
+  color: #1f1b15;
+}
+
+html[data-theme="light"] .hw-stage {
+  border-color: #8f8576;
+  background: radial-gradient(ellipse at 52% 48%, #f4ebd8 0%, #e7d7ba 62%, #d8c29a 100%);
+  box-shadow:
+    inset 0 .14rem .75rem rgba(84, 52, 14, .22),
+    0 1px 0 rgba(255, 255, 255, .6);
+}
+
+html[data-theme="light"] .hw-rail {
+  background: linear-gradient(180deg, #dcd5c8, #cbc3b4);
+  border-right-color: #8e8578;
+}
+
+html[data-theme="light"] .hw-rail-lbl {
+  color: #2b241b;
+  border-bottom-color: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"] .hw-rail-lbl.upcoming {
+  color: #7d3600;
+  background: rgba(210, 114, 14, .2);
+}
+
+html[data-theme="light"] .hw-string-wire {
+  background: linear-gradient(90deg, rgba(138, 72, 10, .48), rgba(110, 74, 34, .28) 25%, rgba(110, 82, 48, .24));
+}
+
+html[data-theme="light"] .hw-socket {
+  border-color: rgba(176, 94, 12, .58);
+  background: rgba(250, 242, 226, .8);
+  box-shadow: inset 0 0 .22rem rgba(80, 50, 12, .25);
+}
+
+html[data-theme="light"] .hw-socket.upcoming {
+  border-color: #b85804;
+  box-shadow:
+    0 0 .45rem rgba(204, 98, 12, .42),
+    inset 0 0 .22rem rgba(80, 50, 12, .25);
+}
+
+html[data-theme="light"] .hw-beat-line {
+  background: rgba(120, 76, 20, .14);
+}
+
+html[data-theme="light"] .hw-beat-line.bar {
+  background: rgba(145, 78, 12, .34);
+}
+
+html[data-theme="light"] .hw-bar-num {
+  color: rgba(124, 62, 6, .74);
+}
+
+html[data-theme="light"] .hw-hit-line {
+  background: linear-gradient(180deg, rgba(196, 102, 14, .25), #c76208 50%, rgba(196, 102, 14, .25));
+  box-shadow: 0 0 .5rem rgba(210, 108, 12, .45);
+}
+
+html[data-theme="light"] .hw-float {
+  text-shadow: 0 1px 2px rgba(255, 250, 240, .92);
+}
+
+html[data-theme="light"] .hw-float.grade-perfect { color: #8c4800; }
+html[data-theme="light"] .hw-float.grade-great { color: #096e35; }
+html[data-theme="light"] .hw-float.grade-good { color: #1948a8; }
+html[data-theme="light"] .hw-float.grade-wrong,
+html[data-theme="light"] .hw-float.grade-miss { color: #a82012; }
