@@ -116,6 +116,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const st = useRef({
     phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, forceStrictOctave: false, promptT: 0, onsetT: 0,
     frames: [] as ScoreFrame[], peak: 0, valley: 0, extra: 0, onset: new OnsetDetector(),
+    steadyBuf: [] as { f: ScoreFrame; m: number }[],
+    sawGapInListen: false,
     beatOff: null as number | null, liveVerdict: null as 'pass' | 'fail' | null,
     cards: {} as Record<number, Card>, cells: {} as Record<string, Cell>,
     limitMs: null as number | null, hinted: false, lesson: false,
@@ -146,6 +148,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     r.forceStrictOctave = !!s.strictOctave;
     r.hinted = false;
     r.frames = [];
+    r.steadyBuf = [];
+    r.sawGapInListen = false;
     r.peak = 0;
     r.valley = 0;
     r.extra = 0;
@@ -172,6 +176,9 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         onsetMinLevel(liveCfg.noiseFloor, liveMode, liveCfg.roomGate),
         onsetRatioForGate(liveCfg.roomGate),
       );
+      st.current.onset.onGateOpen();
+      st.current.steadyBuf = [];
+      st.current.sawGapInListen = false;
       st.current.promptT = performance.now();
       st.current.phase = 'listen';
       setRemaining(1);
@@ -244,6 +251,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       const timeLeft = !r.limitMs || performance.now() - r.promptT < r.limitMs - 400;
       if (noiseCheck.reject && timeLeft) {
         r.frames = [];
+        r.steadyBuf = [];
+        r.sawGapInListen = false;
         r.peak = 0;
         r.valley = 0;
         r.extra = 0;
@@ -251,11 +260,17 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         r.phase = 'listen';
         setLiveVerdict(null);
         setPhase('listen');
-        if (noiseCheck.reason === 'speech' || noiseCheck.reason === 'low-clarity') {
-          setNoiseNote('Ignored background voice / room noise — still listening');
-          if (noiseTimerRef.current !== null) window.clearTimeout(noiseTimerRef.current);
-          noiseTimerRef.current = window.setTimeout(() => setNoiseNote(null), 1500);
-        }
+        const msg =
+          noiseCheck.reason === 'speech'
+            ? 'Ignored background voice / room noise — still listening'
+            : noiseCheck.reason === 'low-clarity'
+              ? 'Low pitch clarity — press closer to fret wire'
+              : noiseCheck.reason === 'out-of-range'
+                ? 'Pitch out of instrument range — check string'
+                : 'Note too brief / unclear — let it ring cleanly';
+        setNoiseNote(msg);
+        if (noiseTimerRef.current !== null) window.clearTimeout(noiseTimerRef.current);
+        noiseTimerRef.current = window.setTimeout(() => setNoiseNote(null), 1500);
         return;
       }
     }
@@ -277,6 +292,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       const timeLeft = !r.limitMs || performance.now() - r.promptT < r.limitMs - 400;
       if (timeLeft) {
         r.frames = [];
+        r.steadyBuf = [];
+        r.sawGapInListen = false;
         r.peak = 0;
         r.valley = 0;
         r.extra = 0;
@@ -284,6 +301,9 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         r.phase = 'listen';
         setLiveVerdict(null);
         setPhase('listen');
+        setNoiseNote('Note too brief / unclear — let it ring cleanly');
+        if (noiseTimerRef.current !== null) window.clearTimeout(noiseTimerRef.current);
+        noiseTimerRef.current = window.setTimeout(() => setNoiseNote(null), 1500);
         return;
       }
     }
@@ -463,17 +483,56 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         return;
       }
       if (r.phase === 'listen') {
+        const minLvl = onsetMinLevel(cfg.noiseFloor, getTuning(cfg.tuningId).category, cfg.roomGate);
+        if (!f.freq || f.rms < minLvl * 0.65) {
+          r.sawGapInListen = true;
+        }
         if (r.onset.push(f)) {
           r.onsetT = f.t;
           r.frames = [f];
+          r.steadyBuf = [];
           r.peak = f.rms;
           r.valley = f.rms;
           r.phase = 'collect';
           setPhase('collect');
-        } else if (r.limitMs) {
-          const rem = 1 - (f.t - r.promptT) / r.limitMs;
-          setRemaining(Math.max(0, rem));
-          if (rem <= 0) finish(null);
+        } else {
+          if (f.t - r.promptT >= 220 && (r.sawGapInListen || f.t - r.promptT >= 500)) {
+            if (f.freq && f.clarity >= 0.68 && f.rms >= minLvl * 0.7) {
+              const curM = freqToMidi(f.freq, cfg.a4);
+              r.steadyBuf.push({ f, m: curM });
+              while (r.steadyBuf.length > 0 && f.t - r.steadyBuf[0].f.t > 150) {
+                r.steadyBuf.shift();
+              }
+              if (
+                r.steadyBuf.length >= 4 &&
+                r.steadyBuf[r.steadyBuf.length - 1].f.t - r.steadyBuf[0].f.t >= 55
+              ) {
+                const folded = foldOctaveJitter(r.steadyBuf.map((x) => x.m));
+                const sorted = folded.slice().sort((a, b) => a - b);
+                const med = sorted[sorted.length >> 1];
+                const steady = folded.every((x) => Math.abs(x - med) <= 0.45);
+                if (steady) {
+                  r.onsetT = r.steadyBuf[0].f.t;
+                  r.frames = r.steadyBuf.map((x) => x.f);
+                  r.peak = Math.max(...r.frames.map((x) => x.rms));
+                  r.valley = f.rms;
+                  r.steadyBuf = [];
+                  r.phase = 'collect';
+                  setPhase('collect');
+                  return;
+                }
+              }
+            } else {
+              r.steadyBuf = [];
+            }
+          } else {
+            r.steadyBuf = [];
+          }
+          if (r.limitMs) {
+            const rem = 1 - (f.t - r.promptT) / r.limitMs;
+            setRemaining(Math.max(0, rem));
+            if (rem <= 0) finish(null);
+          }
         }
       } else if (r.phase === 'collect') {
         r.frames.push(f);

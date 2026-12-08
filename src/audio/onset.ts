@@ -48,6 +48,12 @@ export class OnsetDetector {
     this.prevRms = f.rms;
   }
 
+  /** Cap baseline & prevRms when opening the listen gate so prep speaker audio never blocks the next pluck. */
+  onGateOpen() {
+    this.baseline = Math.min(this.baseline, this.minLevel * 0.55);
+    this.prevRms = Math.min(this.prevRms, this.minLevel * 0.5);
+  }
+
   reset() {
     this.baseline = 0.002;
     this.prevRms = 0;
