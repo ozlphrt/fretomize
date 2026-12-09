@@ -10,6 +10,7 @@ export interface Frame {
 }
 
 type Listener = (f: Frame) => void;
+type StateListener = (running: boolean, gen: number) => void;
 
 /**
  * Microphone/line-in capture. Analysis (MPM pitch + level) runs in an
@@ -23,11 +24,51 @@ export class AudioEngine {
   private lp1: BiquadFilterNode | null = null;
   private lp2: BiquadFilterNode | null = null;
   private listeners = new Set<Listener>();
+  private stateListeners = new Set<StateListener>();
   private sessionGen = 0;
+  private runningGen = 0;
 
   static async listInputs(): Promise<MediaDeviceInfo[]> {
     const devs = await navigator.mediaDevices.enumerateDevices();
     return devs.filter((d) => d.kind === 'audioinput');
+  }
+
+  onStateChange(l: StateListener): () => void {
+    this.stateListeners.add(l);
+    return () => this.stateListeners.delete(l);
+  }
+
+  private emitState(running: boolean, gen: number) {
+    this.stateListeners.forEach((l) => l(running, gen));
+  }
+
+  private detachResources(): AudioContext | null {
+    const prevRunning = this.runningGen;
+    this.runningGen = 0;
+    if (prevRunning > 0) this.emitState(false, prevRunning);
+
+    const node = this.node;
+    const hp = this.hp;
+    const lp1 = this.lp1;
+    const lp2 = this.lp2;
+    const stream = this.stream;
+    const ctx = this.ctx;
+
+    this.node = null;
+    this.hp = null;
+    this.lp1 = null;
+    this.lp2 = null;
+    this.stream = null;
+    this.ctx = null;
+
+    try { node?.port.close(); } catch { /* ignore */ }
+    try { node?.disconnect(); } catch { /* ignore */ }
+    try { hp?.disconnect(); } catch { /* ignore */ }
+    try { lp1?.disconnect(); } catch { /* ignore */ }
+    try { lp2?.disconnect(); } catch { /* ignore */ }
+    stream?.getTracks().forEach((t) => t.stop());
+
+    return ctx;
   }
 
   private applyFilters(mode: EngineMode) {
@@ -53,8 +94,17 @@ export class AudioEngine {
   }
 
   async start(deviceId?: string, mode: EngineMode = 'bass'): Promise<number> {
-    await this.stop();
     const gen = ++this.sessionGen;
+    const prevCtx = this.detachResources();
+    if (prevCtx && prevCtx.state !== 'closed') {
+      try {
+        await prevCtx.close();
+      } catch {
+        // Ignore already-closed AudioContext race
+      }
+    }
+    if (gen !== this.sessionGen) return 0;
+
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
@@ -108,6 +158,8 @@ export class AudioEngine {
         await this.stop(gen);
         return 0;
       }
+      this.runningGen = gen;
+      this.emitState(true, gen);
       return gen;
     } catch (e) {
       if (gen === this.sessionGen) {
@@ -126,29 +178,9 @@ export class AudioEngine {
   }
 
   async stop(onlyIfGen?: number): Promise<void> {
-    if (onlyIfGen !== undefined && this.sessionGen !== onlyIfGen) return;
+    if (onlyIfGen !== undefined && (onlyIfGen <= 0 || this.sessionGen !== onlyIfGen)) return;
     this.sessionGen++;
-    const node = this.node;
-    const hp = this.hp;
-    const lp1 = this.lp1;
-    const lp2 = this.lp2;
-    const stream = this.stream;
-    const ctx = this.ctx;
-
-    this.node = null;
-    this.hp = null;
-    this.lp1 = null;
-    this.lp2 = null;
-    this.stream = null;
-    this.ctx = null;
-
-    try { node?.port.close(); } catch { /* ignore */ }
-    try { node?.disconnect(); } catch { /* ignore */ }
-    try { hp?.disconnect(); } catch { /* ignore */ }
-    try { lp1?.disconnect(); } catch { /* ignore */ }
-    try { lp2?.disconnect(); } catch { /* ignore */ }
-    stream?.getTracks().forEach((t) => t.stop());
-
+    const ctx = this.detachResources();
     if (ctx && ctx.state !== 'closed') {
       try {
         await ctx.close();

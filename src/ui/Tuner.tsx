@@ -338,7 +338,19 @@ export function Tuner({
   const lastSeen = useRef(0);
   const freqWin = useRef<number[]>([]);
   const smoothFreq = useRef<number | null>(null);
+  const ownedGenRef = useRef(0);
+  const userOffRef = useRef(false);
   const tuning = getTuning(tuningId);
+
+  useEffect(() => {
+    return engine.onStateChange((isOn, gen) => {
+      if (!isOn && ownedGenRef.current > 0 && (gen === ownedGenRef.current || gen === 0)) {
+        ownedGenRef.current = 0;
+        setRunning(false);
+        setReading(null);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (!running) {
@@ -383,23 +395,34 @@ export function Tuner({
   }, [running, a4]);
 
   useEffect(() => {
-    let cancelled = false;
     if (paused) {
+      const g = ownedGenRef.current;
+      ownedGenRef.current = 0;
       setRunning(false);
       setReading(null);
-      void engine.stop();
+      if (g > 0) void engine.stop(g);
       return;
     }
+    if (userOffRef.current) return;
+
+    let cancelled = false;
+    let localGen = 0;
     const startAuto = async () => {
       try {
-        const { deviceId: devId, tuningId: tid } = useSettings.getState();
-        await engine.start(devId || undefined, getTuning(tid).category);
+        const { tuningId: tid } = useSettings.getState();
+        const gen = await engine.start(deviceId || undefined, getTuning(tid).category);
         if (cancelled) {
-          await engine.stop();
+          if (gen > 0) await engine.stop(gen);
           return;
         }
-        setRunning(true);
-        setError('');
+        if (gen > 0) {
+          localGen = gen;
+          ownedGenRef.current = gen;
+          setRunning(true);
+          setError('');
+        } else {
+          setRunning(false);
+        }
       } catch (e) {
         if (!cancelled) {
           setRunning(false);
@@ -410,9 +433,13 @@ export function Tuner({
     void startAuto();
     return () => {
       cancelled = true;
-      void engine.stop();
+      const g = localGen;
+      if (g > 0) {
+        if (ownedGenRef.current === g) ownedGenRef.current = 0;
+        void engine.stop(g);
+      }
     };
-  }, [paused]);
+  }, [paused, deviceId]);
 
   useEffect(() => {
     if (running) engine.setMode(tuning.category);
@@ -421,12 +448,20 @@ export function Tuner({
   async function toggle() {
     try {
       if (running) {
-        await engine.stop();
+        userOffRef.current = true;
+        const g = ownedGenRef.current;
+        ownedGenRef.current = 0;
         setRunning(false);
         setReading(null);
+        if (g > 0) await engine.stop(g);
+        else await engine.stop();
       } else {
-        await engine.start(deviceId || undefined, tuning.category);
-        setRunning(true);
+        userOffRef.current = false;
+        const gen = await engine.start(deviceId || undefined, tuning.category);
+        if (gen > 0) {
+          ownedGenRef.current = gen;
+          setRunning(true);
+        }
       }
       setError('');
     } catch (e) {

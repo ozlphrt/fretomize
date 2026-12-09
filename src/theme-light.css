@@ -1587,6 +1587,98 @@ html[data-theme="light"] .map-plan-cta {
   color: #2a2115 !important;
 }
 
+html[data-theme="light"] .lc-summary {
+  background: #eee9e0;
+  border-color: #c2b9a8;
+}
+
+html[data-theme="light"] .lc-stats-strip {
+  border-top-color: #cfc6b6;
+}
+
+html[data-theme="light"] .lc-stat-col + .lc-stat-col {
+  border-left-color: #cfc6b6;
+}
+
+@media (max-width: 480px) {
+  html[data-theme="light"] .lc-stat-col:nth-child(3) {
+    border-left: 0;
+  }
+  html[data-theme="light"] .lc-stat-col:nth-child(1),
+  html[data-theme="light"] .lc-stat-col:nth-child(2) {
+    border-bottom-color: #cfc6b6;
+  }
+}
+
+html[data-theme="light"] .lc-stage-kicker,
+html[data-theme="light"] .lc-next-stage {
+  color: #8c3d00;
+}
+
+html[data-theme="light"] .lc-pass-note.pass {
+  color: #0b6935;
+}
+
+html[data-theme="light"] .lc-pass-note.fail {
+  color: #a11e12;
+}
+
+html[data-theme="light"] .lc-pass-track {
+  background: #d7d0c3;
+}
+
+html[data-theme="light"] .lc-pass-thresh {
+  background: #3d3326;
+}
+
+html[data-theme="light"] .lc-stat-lbl,
+html[data-theme="light"] .lc-stat-sub,
+html[data-theme="light"] .lc-next-group {
+  color: #5c564d;
+}
+
+html[data-theme="light"] .lc-stat-val,
+html[data-theme="light"] .lc-next-title {
+  color: #1f1b16;
+}
+
+html[data-theme="light"] .lc-coach-tip {
+  background: #f5e5cb;
+  border-color: #cca162;
+  color: #6b3400;
+}
+
+html[data-theme="light"] .lc-coach-tip.good {
+  background: #d8efdf;
+  border-color: #57a974;
+  color: #09582c;
+}
+
+html[data-theme="light"] .lc-next-card {
+  background: linear-gradient(180deg, #f3e7d1, #ebe4d7);
+  border-color: #c79a58;
+}
+
+html[data-theme="light"] .lc-next-desc {
+  color: #3f3a33;
+}
+
+html[data-theme="light"] .lc-meta-pill {
+  background: #e3dcd0;
+  border-color: #bdb5a6;
+  color: #3a342c;
+}
+
+html[data-theme="light"] .pm-badge.pass {
+  color: #06381c;
+  background: linear-gradient(180deg, #86efb0, #43c87c);
+}
+
+html[data-theme="light"] .pm-badge.fail {
+  color: #3a0804;
+  background: linear-gradient(180deg, #f6aca1, #de5948);
+}
+
 html[data-theme="light"] .module .stage-program-bar button.dp-jump {
   background: transparent !important;
   border: 0 !important;

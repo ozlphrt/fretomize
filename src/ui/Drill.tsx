@@ -15,6 +15,7 @@ import {
 } from '../drill/reinforce';
 import { buildLiveCoach, buildSessionPulse, ON_BEAT_TOL_MS, scoreAttempt, type AttemptResult, type LiveCoach, type ScoreFrame } from '../drill/scoring';
 import { isUnlocked, getLevels, type Level, type Step } from '../drill/levels';
+import { resolveNextLevel } from '../drill/nextLevel';
 import type { PlanStep, StepKind } from '../drill/lessons';
 import { cellKey, newCell, reviewCell, type Cell } from '../drill/cells';
 import { newCard, pickWeighted, reviewCard, type Card } from '../drill/srs';
@@ -31,6 +32,7 @@ import { Settings } from './Settings';
 import { SevenSeg } from './SevenSeg';
 import { TopLevelBar } from './TopLevelBar';
 import { Tuner } from './Tuner';
+import { LevelCompleteModal } from './LevelCompleteModal';
 
 type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
 const PREP_MS = 900;
@@ -112,6 +114,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const syncAbortRef = useRef<AbortController | null>(null);
   const [patternResults, setPatternResults] = useState<Record<number, boolean>>({});
   const [setupAudioBusy, setSetupAudioBusy] = useState(false);
+  const [showCompleteModal, setShowCompleteModal] = useState(false);
 
   const st = useRef({
     phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, forceStrictOctave: false, promptT: 0, onsetT: 0,
@@ -622,6 +625,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   async function start(lv: Level, forceFresh = false) {
     if (startingRef.current) return;
     startingRef.current = true;
+    setShowCompleteModal(false);
     syncAbortRef.current?.abort();
     syncAbortRef.current = null;
     setSyncStatus(null);
@@ -821,6 +825,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       setMetRunning(false);
       setBeat(null);
       setPhase('done');
+      setShowCompleteModal(true);
       if (useSettings.getState().sfxOn) playLevelComplete(passed, useSettings.getState().soundKit);
       if (useSettings.getState().speakNotes && speechSupported()) {
         const doneLine = pickCoachFeedback({ streak: 0, missStreak: 0, levelDone: { passed } });
@@ -860,6 +865,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     setAdaptiveBanner(null);
     setReinforceNote(null);
     setPatternResults({});
+    setShowCompleteModal(false);
     if (stopAudio) void engine.stop();
     metronome.stop();
     setMetRunning(false);
@@ -883,7 +889,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   spaceActionRef.current = () => {};
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (rackOpen) return;
+      if (rackOpen || showCompleteModal) return;
       if (e.code !== 'Space' && e.key !== ' ') return;
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
@@ -895,13 +901,43 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [rackOpen]);
+  }, [rackOpen, showCompleteModal]);
 
   if (phase === 'primer') {
-    return <Primer onDone={() => setPhase('idle')} />;
+    return (
+      <Primer
+        onDone={() => {
+          scoredRef.current = [];
+          setScored([]);
+          setPassInfo({ rate: 1, passed: true, threshold: 0.5 });
+          st.current.phase = 'done';
+          setPhase('done');
+          setShowCompleteModal(true);
+        }}
+      />
+    );
   }
 
   const activeLevel = (phase === 'idle' ? selected : level) ?? selected;
+
+  function handleStartNextLevel(nextLv: Level) {
+    clearSession();
+    setShowCompleteModal(false);
+    st.current.phase = 'idle';
+    setPhase('idle');
+    setLevel(nextLv);
+    settings.set({
+      lastGroup: nextLv.group ?? 'lessons',
+      selectedLevelId: nextLv.id,
+    });
+    void start(nextLv, true);
+  }
+
+  function handleReplayLevel() {
+    clearSession();
+    setShowCompleteModal(false);
+    if (activeLevel) void start(activeLevel, true);
+  }
   const selOpen = activeLevel ? free || isUnlocked(activeLevel, settings.progress, levels) : false;
   const lp = activeLevel ? settings.progress[activeLevel.id] : undefined;
   const focus = settings.stringFocus >= 0 && settings.stringFocus < tuning.strings.length ? settings.stringFocus : -1;
@@ -1568,8 +1604,9 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
               </div>
             ) : isDone ? (
               <div className="head-actions">
-                <button className="head-key neutral" onClick={() => { clearSession(); setPhase('idle'); }}>STANDBY ■</button>
-                <button className="master-key start" onClick={() => { clearSession(); if (activeLevel) void start(activeLevel, true); }}>
+                <button className="head-key neutral" onClick={() => setShowCompleteModal(true)}>SUMMARY</button>
+                <button className="head-key neutral" onClick={() => { clearSession(); setShowCompleteModal(false); setPhase('idle'); }}>STANDBY ■</button>
+                <button className="master-key start" onClick={handleReplayLevel}>
                   START DRILL ▶
                 </button>
               </div>
@@ -1775,6 +1812,22 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             wide
           />
         </div>
+      )}
+
+      {isDone && showCompleteModal && activeLevel && passInfo && (
+        <LevelCompleteModal
+          level={activeLevel}
+          tuning={tuning}
+          scored={scored}
+          passInfo={passInfo}
+          nextRec={resolveNextLevel(activeLevel, levels, settings.progress, free)}
+          relaxedMetronomeTip={Boolean(
+            passInfo.passed && activeLevel.relaxedTiming && st.current.rhythmStage === 'focus',
+          )}
+          onStartNext={handleStartNextLevel}
+          onReplay={handleReplayLevel}
+          onClose={() => setShowCompleteModal(false)}
+        />
       )}
     </div>
   );

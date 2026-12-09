@@ -3,6 +3,50 @@ export interface PitchResult {
   clarity: number;
 }
 
+const hannCache = new Map<number, Float32Array>();
+
+function getHannWindow(n: number): Float32Array {
+  let win = hannCache.get(n);
+  if (!win) {
+    win = new Float32Array(n);
+    const denom = n > 1 ? n - 1 : 1;
+    for (let i = 0; i < n; i++) {
+      win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / denom));
+    }
+    hannCache.set(n, win);
+  }
+  return win;
+}
+
+function goertzelMag(buf: Float32Array, sampleRate: number, freq: number): number {
+  const n = buf.length;
+  const win = getHannWindow(n);
+  const w = (2 * Math.PI * freq) / sampleRate;
+  const coeff = 2 * Math.cos(w);
+  let s0 = 0;
+  let s1 = 0;
+  let s2 = 0;
+  for (let i = 0; i < n; i++) {
+    s0 = buf[i] * win[i] + coeff * s1 - s2;
+    s2 = s1;
+    s1 = s0;
+  }
+  const real = s1 - s2 * Math.cos(w);
+  const imag = s2 * Math.sin(w);
+  return Math.sqrt(real * real + imag * imag) / (n * 0.25);
+}
+
+const SUBHARMONIC_RATIOS: readonly [number, number][] = [
+  [2, 1],
+  [3, 2],
+  [3, 1],
+  [4, 3],
+  [4, 1],
+];
+
+const isMainsHum = (f: number): boolean =>
+  Math.abs(f - 50) <= 3.5 || Math.abs(f - 60) <= 3.5;
+
 /**
  * McLeod Pitch Method. Returns null if no clear pitch is found.
  * Uses a direct O(n * maxLag) NSDF, restricted to the lag range of interest.
@@ -52,33 +96,58 @@ export function detectPitch(
   let maxPeak = 0;
   for (const p of peaks) maxPeak = Math.max(maxPeak, nsdf[p]);
   if (maxPeak < clarityThreshold) return null;
-  // Slightly looser first-peak threshold (0.88 vs 0.93) helps select the true fundamental
-  // lag 2*tau over the 2nd-harmonic lag tau when a small mic rolls off 41–44 Hz.
-  const cutoff = 0.88 * maxPeak;
+  // Standard McLeod cutoff (0.93): stricter threshold prevents shorter-lag 2nd/3rd
+  // harmonic peaks from beating the stronger true fundamental peak.
+  const cutoff = 0.93 * maxPeak;
   let chosen = peaks.find((p) => nsdf[p] >= cutoff)!;
 
-  // Sub-harmonic / missing-fundamental check:
-  // If a bass string's fundamental (e.g. E1=41.2Hz, F1=43.7Hz) is attenuated by the mic,
-  // odd+even overtones (2f0, 3f0, 4f0) still repeat only at period 1/f0 (lag 2*chosen),
-  // whereas lag chosen has an alternating sign or weaker valley unless it's pure 2f0.
-  const doubleLag = chosen * 2;
-  if (doubleLag < maxLag - 2) {
-    let bestSub = -1;
-    const lo = Math.max(minLag, Math.floor(doubleLag * 0.94));
-    const hi = Math.min(maxLag - 1, Math.ceil(doubleLag * 1.06));
+  // Sub-harmonic / missing-fundamental recovery across 2x, 3/2x, 3x, 4/3x, 4x lags:
+  // When a bass fundamental (e.g. G#1=51.9 Hz) is attenuated, a strong 2nd or 3rd
+  // harmonic (e.g. D#3=155.7 Hz) can cross the cutoff first, yet only the true period
+  // aligns all overtones cleanly. Verify non-hum non-multiple harmonic energy via Goertzel
+  // so real upper notes with 50/60 Hz mains hum never falsely drop a fifth or octave.
+  let bestLag = chosen;
+  let bestScore = nsdf[chosen];
+  let chosenMag = -1;
+
+  for (const [k, mul] of SUBHARMONIC_RATIOS) {
+    const targetLag = (chosen * k) / mul;
+    if (targetLag >= maxLag - 2) continue;
+
+    let sub = -1;
+    const lo = Math.max(minLag, Math.min(Math.floor(targetLag) - 2, Math.floor(targetLag * 0.95)));
+    const hi = Math.min(maxLag - 1, Math.max(Math.ceil(targetLag) + 2, Math.ceil(targetLag * 1.05)));
     for (let t = lo; t <= hi; t++) {
       if (nsdf[t] > nsdf[t - 1] && nsdf[t] >= nsdf[t + 1]) {
-        if (bestSub < 0 || nsdf[t] > nsdf[bestSub]) bestSub = t;
+        if (sub < 0 || nsdf[t] > nsdf[sub]) sub = t;
       }
     }
-    // Only true missing-fundamental signals have nsdf[bestSub] HIGHER than nsdf[chosen]
-    // (for a real note at f0, nsdf[chosen] ~ 0.99 while 2*chosen is strictly lower due to finite window taper;
-    // whereas when f0/2 is the real note with missing fundamental, odd+even harmonics constructively align ONLY
-    // at 2*chosen so nsdf[bestSub] > nsdf[chosen]).
-    if (bestSub > 0 && nsdf[bestSub] > nsdf[chosen] + 0.02) {
-      chosen = bestSub;
+
+    if (sub > 0 && nsdf[sub] > bestScore + 0.015) {
+      const fSub = sampleRate / sub;
+      if (chosenMag < 0) chosenMag = goertzelMag(buf, sampleRate, sampleRate / chosen);
+      const domMag = mul === 1 ? chosenMag : goertzelMag(buf, sampleRate, k * fSub);
+      // For rational alias lags (mul > 1, e.g. 2*T0/3), chosen isn't the dominant overtone
+      if (mul > 1 && chosenMag > domMag * 0.5) continue;
+
+      let nonMultEnergy = 0;
+      const maxH = Math.min(k * 2 + 1, Math.floor((sampleRate * 0.45) / fSub));
+      for (let h = 1; h <= maxH; h++) {
+        if (h % k === 0) continue;
+        const fh = h * fSub;
+        if (isMainsHum(fh)) continue;
+        const mag = goertzelMag(buf, sampleRate, fh);
+        nonMultEnergy += mag * mag;
+      }
+      const refMag = Math.max(chosenMag, domMag);
+      const ratio = refMag > 0 ? Math.sqrt(nonMultEnergy) / refMag : 0;
+      if (ratio >= 0.08) {
+        bestLag = sub;
+        bestScore = nsdf[sub];
+      }
     }
   }
+  chosen = bestLag;
 
   // Parabolic interpolation
   const a = nsdf[chosen - 1];
