@@ -9,6 +9,8 @@ export interface SpokenCueOptions {
   patternIdx?: number;
   patternLen?: number;
   degree?: string;
+  singleStringLesson?: boolean;
+  announceString?: boolean;
 }
 
 export interface VoiceOption {
@@ -78,7 +80,20 @@ function expandPromptForSpeech(prompt: string): string {
 
 /** Format the short spoken cue for a drill step without spoiling hidden frets or theory answers. */
 export function formatSpokenCue(opts: SpokenCueOptions): string {
-  const { answer, prompt, stringLabel, fret, isIntro, isLesson, focusStringLabel, patternIdx, patternLen, degree } = opts;
+  const {
+    answer,
+    prompt,
+    stringLabel,
+    fret,
+    isIntro,
+    isLesson,
+    focusStringLabel,
+    patternIdx,
+    patternLen,
+    degree,
+    singleStringLesson,
+    announceString,
+  } = opts;
 
   if (!isIntro && patternLen && patternLen > 1 && (patternIdx ?? 0) > 0) {
     if (degree?.trim()) return expandDegreeForSpeech(degree);
@@ -95,14 +110,19 @@ export function formatSpokenCue(opts: SpokenCueOptions): string {
   if (fret !== undefined && stringLabel) {
     const str = spellString(stringLabel);
     const isLowHigh = /^(LOW|HIGH)\s+/i.test(stringLabel);
-    if (fret === 0) return isLowHigh ? `${note}, ${str}, open` : `${note}, open`;
-    if (fret === 12) return isLowHigh ? `${note}, ${str}, fret 12` : `${note}, fret 12`;
-    if (isIntro) return `${note}, ${str} string, fret ${fret}`;
-    return `${note}, ${str} string`;
+    if (singleStringLesson && !isIntro && !announceString) {
+      if (fret === 0) return isLowHigh ? `${note}, ${str}, open` : `${note}, open`;
+      if (fret === 12) return isLowHigh ? `${note}, ${str}, fret 12` : `${note}, fret 12`;
+      return note;
+    }
+    if (fret === 0) return `${str} string, open`;
+    if (fret === 12) return `${str} string, fret 12`;
+    if (isIntro) return `${str} string, ${note}, fret ${fret}`;
+    return `${str} string, ${note}`;
   }
 
   if (focusStringLabel) {
-    return `${note}, ${spellString(focusStringLabel)} string`;
+    return `${spellString(focusStringLabel)} string, ${note}`;
   }
   return note.startsWith('Note ') ? note : `Note ${note}`;
 }

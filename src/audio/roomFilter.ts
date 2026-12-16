@@ -59,22 +59,39 @@ const median = (a: number[]): number => {
 export function foldOctaveJitter(midis: number[]): number[] {
   if (midis.length < 2) return midis;
   let bestAnchor = midis[0];
-  let bestCount = -1;
+  let bestClusterCount = -1;
+  let bestExactCount = -1;
 
   for (const m of midis) {
-    let cnt = 0;
+    let clusterCnt = 0;
+    let exactCnt = 0;
     for (const x of midis) {
-      if (Math.abs(x - m) <= 0.7 || Math.abs(x - (m + 12)) <= 0.7 || Math.abs(x - (m - 12)) <= 0.7) {
-        cnt += 1;
+      const sameOct = Math.abs(x - m) <= 0.7;
+      if (sameOct) exactCnt += 1;
+      if (sameOct || Math.abs(x - (m + 12)) <= 0.7 || Math.abs(x - (m - 12)) <= 0.7) {
+        clusterCnt += 1;
       }
     }
-    if (cnt > bestCount || (cnt === bestCount && m < bestAnchor)) {
-      bestCount = cnt;
+    if (
+      clusterCnt > bestClusterCount ||
+      (clusterCnt === bestClusterCount &&
+        (exactCnt > bestExactCount || (exactCnt === bestExactCount && m < bestAnchor)))
+    ) {
+      bestClusterCount = clusterCnt;
+      bestExactCount = exactCnt;
       bestAnchor = m;
     }
   }
 
-  if (bestCount < Math.ceil(midis.length * 0.5)) return midis;
+  if (bestClusterCount < Math.ceil(midis.length * 0.5)) return midis;
+
+  const lower = midis.find((x) => Math.abs(x - (bestAnchor - 12)) <= 0.7);
+  if (lower !== undefined) {
+    const lowerCnt = midis.filter((x) => Math.abs(x - (bestAnchor - 12)) <= 0.7).length;
+    if (lowerCnt >= 2 && lowerCnt >= Math.ceil(bestClusterCount * 0.35)) {
+      bestAnchor = lower;
+    }
+  }
 
   return midis.map((x) => {
     if (Math.abs(x - (bestAnchor + 12)) <= 0.7) return x - 12;
@@ -103,13 +120,14 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
   const med = median(midis);
   const [lo, hi] = inp.midiRange;
   const effectiveHi = inp.targetMidi !== undefined && inp.targetMidi <= 32 ? Math.max(hi, inp.targetMidi + 12) : hi;
-  if (med < lo - 1.5 || med > effectiveHi + 2.5) {
+  const octaveUpTarget = inp.targetMidi !== undefined && Math.abs(med - (inp.targetMidi + 12)) <= 0.7;
+  if (!octaveUpTarget && (med < lo - 1.5 || med > effectiveHi + 2.5)) {
     return { reject: true, reason: 'out-of-range' };
   }
 
   const tolCents = inp.roomGate === 'noisy' ? 50 : 60;
   const inliers = pitched.filter((_, i) => Math.abs((midis[i] - med) * 100) <= tolCents);
-  const minInliers = inp.roomGate === 'noisy' ? 5 : 3;
+  const minInliers = inp.roomGate === 'noisy' ? 4 : 3;
   const minInlierRatio = inp.roomGate === 'noisy' ? 0.68 : 0.55;
   if (inliers.length < minInliers || inliers.length / pitched.length < minInlierRatio) {
     return { reject: true, reason: 'speech' };
@@ -118,8 +136,8 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
   // Reject brief percussive transients (e.g., speaker drum bleed or thumps) that vanish before sustained string sustain
   const spanMs = inliers[inliers.length - 1].t - inliers[0].t;
   const lastInlierMs = inliers[inliers.length - 1].t - inp.onsetT;
-  const minSpanMs = inp.roomGate === 'noisy' ? 90 : 70;
-  const minTailMs = inp.roomGate === 'noisy' ? 155 : 135;
+  const minSpanMs = inp.roomGate === 'noisy' ? 75 : 70;
+  const minTailMs = inp.roomGate === 'noisy' ? 135 : 135;
   if (spanMs < minSpanMs || lastInlierMs < minTailMs) {
     return { reject: true, reason: 'unpitched' };
   }
@@ -158,7 +176,7 @@ export function classifyRoomNoise(inp: NoiseCheckInput): NoiseCheckResult {
     }
   }
 
-  const minRun = inp.roomGate === 'noisy' ? 4 : 3;
+  const minRun = inp.roomGate === 'noisy' ? 3 : 3;
   const maxMedianStep = inp.roomGate === 'noisy' ? 18 : 26;
   if (longestRun < minRun || (stepDeltas.length >= 2 && median(stepDeltas) > maxMedianStep)) {
     return { reject: true, reason: 'speech' };

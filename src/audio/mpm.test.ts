@@ -113,6 +113,31 @@ describe('MPM pitch detection', () => {
       expect(Math.abs(centsOff(r!.freq, f))).toBeLessThan(10);
     }
   });
+  it('ignores faint sympathetic open-string resonance when playing D3 (146.8 Hz), A2, or E2', () => {
+    const withSymp = (freq: number, sympFreq: number, sympAmp: number) => {
+      const sig = realisticPluck(freq, sr, 6144, [1.0, 0.5, 0.25], 0, 0, 2.0, 0);
+      for (let i = 0; i < sig.length; i++) {
+        sig[i] += sympAmp * 0.3 * Math.exp((-2.0 * i) / sr) * Math.sin((2 * Math.PI * sympFreq * i) / sr + 0.4);
+      }
+      return sig;
+    };
+    for (const amp of [0.12, 0.2, 0.32, 0.4]) {
+      const r = detectPitchDecimated(withSymp(146.83, 73.42, amp), sr, 4, 28, 1000, 0.66);
+      expect(r).not.toBeNull();
+      expect(Math.abs(centsOff(r!.freq, 146.83))).toBeLessThan(10);
+    }
+    for (const [f, symp] of [[110, 55], [82.41, 41.2]] as const) {
+      const r = detectPitchDecimated(withSymp(f, symp, 0.28), sr, 4, 28, 1000, 0.66);
+      expect(r).not.toBeNull();
+      expect(Math.abs(centsOff(r!.freq, f))).toBeLessThan(10);
+    }
+    // Real plucked open D2 (normal and weak fundamental) still locks on D2
+    for (const harms of [[0.7, 1.0, 0.5, 0.25], [0.2, 1.0, 0.4, 0.2]]) {
+      const r = detectPitchDecimated(realisticPluck(73.42, sr, 6144, harms, 0, 0, 2.0, 0), sr, 4, 28, 1000, 0.66);
+      expect(r).not.toBeNull();
+      expect(Math.abs(centsOff(r!.freq, 73.42))).toBeLessThan(10);
+    }
+  });
   it('returns null for silence', () => {
     expect(detectPitch(new Float32Array(4096), sr)).toBeNull();
   });

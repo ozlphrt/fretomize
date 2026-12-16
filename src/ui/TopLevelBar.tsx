@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { PracticeRecommendation } from '../drill/coachAdvisor';
 import { getLevels, isUnlocked, type Level } from '../drill/levels';
 import { getTuning, stringDisplayName } from '../music/fretboard';
 import { useSettings } from '../store/settings';
@@ -9,7 +10,11 @@ const GROUPS: { id: NonNullable<Level['group']>; short: string }[] = [
   { id: 'clinic', short: 'CLINIC' },
 ];
 
-export function TopLevelBar() {
+interface Props {
+  recommendation?: PracticeRecommendation;
+}
+
+export function TopLevelBar({ recommendation }: Props) {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
   const levels = getLevels(tuning.strings.length);
@@ -18,6 +23,7 @@ export function TopLevelBar() {
   const list = levels.filter((l) => l.group === group);
   const [openMenu, setOpenMenu] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const ddListRef = useRef<HTMLDivElement>(null);
 
   const isOpen = (l: Level) => free || isUnlocked(l, settings.progress, levels);
 
@@ -48,6 +54,31 @@ export function TopLevelBar() {
     };
   }, [openMenu]);
 
+  useEffect(() => {
+    if (!openMenu) return;
+    let raf = requestAnimationFrame(() => {
+      const listEl = ddListRef.current;
+      if (!listEl) return;
+      let lastCompletedIdx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (settings.progress[list[i].id]?.passed) {
+          lastCompletedIdx = i;
+          break;
+        }
+      }
+      const scrollIdx = lastCompletedIdx >= 0 ? lastCompletedIdx : activeIdx;
+      const itemEl = listEl.querySelector<HTMLElement>(`[data-lvl-idx="${scrollIdx}"]`);
+      if (!itemEl) return;
+      const listRect = listEl.getBoundingClientRect();
+      const itemRect = itemEl.getBoundingClientRect();
+      listEl.scrollTop = Math.max(
+        0,
+        listEl.scrollTop + (itemRect.top - listRect.top) - Math.round(listRect.height * 0.25),
+      );
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [openMenu, group, list.length, activeIdx, list, settings.progress]);
+
   function setGroup(g: NonNullable<Level['group']>) {
     const nextList = levels.filter((l) => l.group === g);
     const first = Math.max(0, nextList.findIndex((l) => (free || isUnlocked(l, settings.progress, levels)) && !settings.progress[l.id]?.passed));
@@ -68,16 +99,21 @@ export function TopLevelBar() {
   return (
     <div className="top-levels" ref={wrapRef}>
       <div className="top-seg">
-        {GROUPS.map((g) => (
-          <button
-            key={g.id}
-            type="button"
-            className={group === g.id ? 'active' : ''}
-            onClick={() => setGroup(g.id)}
-          >
-            {g.short}
-          </button>
-        ))}
+        {GROUPS.map((g) => {
+          const isRec = recommendation?.recommendedGroup === g.id;
+          return (
+            <button
+              key={g.id}
+              type="button"
+              className={`${group === g.id ? 'active' : ''} ${isRec ? 'rec' : ''}`}
+              title={isRec ? `Recommended now: ${recommendation.headline}` : undefined}
+              onClick={() => setGroup(g.id)}
+            >
+              {g.short}
+              {isRec && <span className="seg-rec-dot" aria-hidden="true" />}
+            </button>
+          );
+        })}
       </div>
       <div className="top-lvl-picker">
         <button type="button" className="sq-step mini" aria-label="Previous level" onClick={() => step(-1)}>
@@ -114,7 +150,29 @@ export function TopLevelBar() {
               <span>{group.toUpperCase()} PROGRAMS ({list.length})</span>
               <span className="dim">{free ? 'FREE MODE' : 'GUIDED'}</span>
             </div>
-            <div className="lvl-dd-list">
+            {recommendation && (
+              <div className="lvl-dd-coach">
+                <span className="lvl-dd-coach-txt">
+                  COACH · {recommendation.recommendedGroup.toUpperCase()}: {recommendation.headline}
+                </span>
+                {recommendation.targetLevel.id !== cur?.id && (
+                  <button
+                    type="button"
+                    className="lvl-dd-coach-go"
+                    onClick={() => {
+                      settings.set({
+                        lastGroup: recommendation.recommendedGroup,
+                        selectedLevelId: recommendation.targetLevel.id,
+                      });
+                      setOpenMenu(false);
+                    }}
+                  >
+                    GO ▶
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="lvl-dd-list" ref={ddListRef}>
               {list.map((lv, i) => {
                 const lvOpen = isOpen(lv);
                 const p = settings.progress[lv.id];
@@ -128,6 +186,7 @@ export function TopLevelBar() {
                       type="button"
                       role="option"
                       aria-selected={isSel}
+                      data-lvl-idx={i}
                       className={`lvl-dd-item ${isSel ? 'sel' : ''} ${lvOpen ? '' : 'locked'}`}
                       onClick={() => choose(lv)}
                     >

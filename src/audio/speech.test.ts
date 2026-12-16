@@ -38,27 +38,50 @@ describe('speech note & string spelling', () => {
 });
 
 describe('formatSpokenCue', () => {
-  it('speaks open and 12th-fret cues concisely for 4-string bass and 6-string guitar', () => {
-    expect(formatSpokenCue({ answer: 'E', stringLabel: 'E', fret: 0, isLesson: true })).toBe('E, open');
-    expect(formatSpokenCue({ answer: 'E', stringLabel: 'LOW E', fret: 0, isLesson: true })).toBe('E, low E, open');
-    expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 0, isLesson: true })).toBe('E, high E, open');
-    expect(formatSpokenCue({ answer: 'A', stringLabel: 'A', fret: 12, isLesson: true })).toBe('Note A, fret 12');
-    expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 12, isLesson: true })).toBe('E, high E, fret 12');
+  it('speaks string-first cues cleanly on multi-string drills for bass and guitar', () => {
+    expect(formatSpokenCue({ answer: 'F', stringLabel: 'G', fret: 10, isLesson: true })).toBe('G string, F');
+    expect(formatSpokenCue({ answer: 'A', stringLabel: 'D', fret: 7, isLesson: true })).toBe('D string, Note A');
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'E', fret: 0, isLesson: true })).toBe('E string, open');
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'LOW E', fret: 0, isLesson: true })).toBe('low E string, open');
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 0, isLesson: true })).toBe('high E string, open');
+    expect(formatSpokenCue({ answer: 'G', stringLabel: 'G', fret: 12, isLesson: true })).toBe('G string, fret 12');
+    expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 12, isLesson: true })).toBe('high E string, fret 12');
   });
 
   it('includes fret number only during intro steps and omits it during recall', () => {
     expect(
       formatSpokenCue({ answer: 'G', stringLabel: 'E', fret: 3, isIntro: true, isLesson: true }),
-    ).toBe('G, E string, fret 3');
+    ).toBe('E string, G, fret 3');
     expect(
       formatSpokenCue({ answer: 'G', stringLabel: 'E', fret: 3, isIntro: false, isLesson: true }),
-    ).toBe('G, E string');
+    ).toBe('E string, G');
   });
 
-  it('formats unpositioned practice notes cleanly', () => {
+  it('drops repeated string name on single-string lesson recall steps while keeping it on intros and step 0', () => {
+    expect(
+      formatSpokenCue({ answer: 'F#', stringLabel: 'D', fret: 4, isLesson: true, singleStringLesson: true }),
+    ).toBe('F sharp');
+    expect(
+      formatSpokenCue({ answer: 'A', stringLabel: 'D', fret: 7, isLesson: true, singleStringLesson: true }),
+    ).toBe('Note A');
+    expect(
+      formatSpokenCue({ answer: 'D', stringLabel: 'D', fret: 0, isLesson: true, singleStringLesson: true }),
+    ).toBe('D, open');
+    expect(
+      formatSpokenCue({ answer: 'A', stringLabel: 'A', fret: 12, isLesson: true, singleStringLesson: true }),
+    ).toBe('Note A, fret 12');
+    expect(
+      formatSpokenCue({ answer: 'F#', stringLabel: 'D', fret: 4, isIntro: true, isLesson: true, singleStringLesson: true }),
+    ).toBe('D string, F sharp, fret 4');
+    expect(
+      formatSpokenCue({ answer: 'F#', stringLabel: 'D', fret: 4, isLesson: true, singleStringLesson: true, announceString: true }),
+    ).toBe('D string, F sharp');
+  });
+
+  it('formats unpositioned practice notes cleanly and keeps manual string focus string-first', () => {
     expect(formatSpokenCue({ answer: 'F#' })).toBe('Note F sharp');
     expect(formatSpokenCue({ answer: 'A' })).toBe('Note A');
-    expect(formatSpokenCue({ answer: 'C#', focusStringLabel: 'G' })).toBe('C sharp, G string');
+    expect(formatSpokenCue({ answer: 'C#', focusStringLabel: 'G' })).toBe('G string, C sharp');
   });
 
   it('speaks theory prompts without spoiling the answer or fret', () => {

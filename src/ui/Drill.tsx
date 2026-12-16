@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { engine } from '../audio/engine';
 import { MET_SOUNDS, metronome } from '../audio/metronome';
 import { runBeatSyncCalibration } from '../audio/beatSync';
@@ -32,7 +32,9 @@ import { Settings } from './Settings';
 import { SevenSeg } from './SevenSeg';
 import { TopLevelBar } from './TopLevelBar';
 import { Tuner } from './Tuner';
+import { recommendPracticeMode } from '../drill/coachAdvisor';
 import { LevelCompleteModal } from './LevelCompleteModal';
+import { PracticeGuideModal } from './PracticeGuideModal';
 
 type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
 const PREP_MS = 900;
@@ -115,6 +117,31 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const [patternResults, setPatternResults] = useState<Record<number, boolean>>({});
   const [setupAudioBusy, setSetupAudioBusy] = useState(false);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [advisorCells, setAdvisorCells] = useState<Record<string, Cell>>({});
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void loadCells(tuning.id)
+      .then((c) => {
+        if (alive) setAdvisorCells(c);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [tuning.id, settings.activeUserId, settings.statsVersion, phase]);
+
+  const practiceRec = useMemo(
+    () =>
+      recommendPracticeMode({
+        levels,
+        progress: settings.progress,
+        cells: advisorCells,
+        freeMode: free,
+      }),
+    [levels, settings.progress, advisorCells, free],
+  );
 
   const st = useRef({
     phase: 'idle' as Phase, pc: 0, midi: undefined as number | undefined, forceStrictOctave: false, promptT: 0, onsetT: 0,
@@ -123,7 +150,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     sawGapInListen: false,
     beatOff: null as number | null, liveVerdict: null as 'pass' | 'fail' | null,
     cards: {} as Record<number, Card>, cells: {} as Record<string, Cell>,
-    limitMs: null as number | null, hinted: false, lesson: false,
+    limitMs: null as number | null, hinted: false, lesson: false, singleStringLesson: false,
     relaxedTiming: false, levelRelaxed: false, levelPassed: false, rhythmStage: 'focus' as RhythmStage,
     streak: 0, missStreak: 0,
     reinforce: createReinforceTracker() as ReinforceTracker,
@@ -133,7 +160,13 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const step = steps[idx];
   const timed = settings.timed;
 
-  function beginStep(s: FlatStep) {
+  function isSingleStringPlan(lv: Level, list: FlatStep[]): boolean {
+    if (lv.stringIdx !== undefined) return true;
+    if (!list.length || !list.every((x) => Boolean(x.position))) return false;
+    return new Set(list.map((x) => x.position!.string)).size === 1;
+  }
+
+  function beginStep(s: FlatStep, stepIdx: number) {
     clearPrepTimer();
     coachFinishedRef.current = false;
     setCoachSpeaking(false);
@@ -204,6 +237,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         patternIdx: s.patternIdx,
         patternLen: s.patternLen,
         degree: s.degree,
+        singleStringLesson: st.current.singleStringLesson,
+        announceString: stepIdx === 0,
         focusStringLabel:
           !s.position && cfg.stringFocus >= 0 && cfg.stringFocus < activeTuning.strings.length
             ? stringDisplayName(activeTuning, cfg.stringFocus)
@@ -500,15 +535,15 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           setPhase('collect');
         } else {
           if (f.t - r.promptT >= 220 && (r.sawGapInListen || f.t - r.promptT >= 500)) {
-            if (f.freq && f.clarity >= 0.68 && f.rms >= minLvl * 0.7) {
+            if (f.freq && f.clarity >= 0.68 && f.rms >= minLvl * 0.6) {
               const curM = freqToMidi(f.freq, cfg.a4);
               r.steadyBuf.push({ f, m: curM });
               while (r.steadyBuf.length > 0 && f.t - r.steadyBuf[0].f.t > 150) {
                 r.steadyBuf.shift();
               }
               if (
-                r.steadyBuf.length >= 4 &&
-                r.steadyBuf[r.steadyBuf.length - 1].f.t - r.steadyBuf[0].f.t >= 55
+                r.steadyBuf.length >= 3 &&
+                r.steadyBuf[r.steadyBuf.length - 1].f.t - r.steadyBuf[0].f.t >= 40
               ) {
                 const folded = foldOctaveJitter(r.steadyBuf.map((x) => x.m));
                 const sorted = folded.slice().sort((a, b) => a - b);
@@ -677,6 +712,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       if (snap && snap.levelId === lv.id && snap.tuningId === tuning.id && snap.idx >= 0 && snap.idx < snap.steps.length) {
         r.seg = new Map(snap.seg);
         r.log = snap.log as LogEntry[];
+        r.singleStringLesson = isSingleStringPlan(lv, snap.steps);
         setLevel(lv);
         setSteps(snap.steps);
         stepsRef.current = snap.steps;
@@ -685,7 +721,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         setPassInfo(null);
         setIdx(snap.idx);
         idxRef.current = snap.idx;
-        beginStep(snap.steps[snap.idx]);
+        beginStep(snap.steps[snap.idx], snap.idx);
         return;
       }
 
@@ -729,6 +765,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         metronome.stop();
         return;
       }
+      r.singleStringLesson = isSingleStringPlan(lv, flat);
       setLevel(lv);
       setSteps(flat);
       stepsRef.current = flat;
@@ -739,7 +776,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       setPassInfo(null);
       setIdx(0);
       idxRef.current = 0;
-      beginStep(flat[0]);
+      beginStep(flat[0], 0);
     } finally {
       startingRef.current = false;
     }
@@ -842,7 +879,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       setIdx(idx + 1);
       idxRef.current = idx + 1;
       persist(list, idx + 1);
-      beginStep(list[idx + 1]);
+      beginStep(list[idx + 1], idx + 1);
     }
   }
 
@@ -903,9 +940,12 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [rackOpen, showCompleteModal]);
 
+  const activeLevel = (phase === 'idle' ? selected : level) ?? selected;
+
   if (phase === 'primer') {
     return (
       <Primer
+        levelId={activeLevel?.id ?? 'primer'}
         onDone={() => {
           scoredRef.current = [];
           setScored([]);
@@ -917,8 +957,6 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       />
     );
   }
-
-  const activeLevel = (phase === 'idle' ? selected : level) ?? selected;
 
   function handleStartNextLevel(nextLv: Level) {
     clearSession();
@@ -1172,6 +1210,53 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         if (step.position) {
           const isOpen = step.position.fret === 0;
           const isFret12 = step.position.fret === 12;
+          if (isPatternStep && (step.patternIdx ?? 0) > 0) {
+            if (step.kind === 'intro') {
+              return [
+                { label: 'NOTE', value: targetOctNote ?? step.answer, tone: 'good' },
+                {
+                  label: 'MOVE',
+                  value: step.shapeHint ?? `${stringName(step.position)} STRING`,
+                  tone: 'good',
+                  long: (step.shapeHint ?? '').length > 14,
+                },
+                {
+                  label: 'POSITION',
+                  value: isOpen ? 'OPEN (FRET 0)' : isFret12 ? 'FRET 12 (HIGH)' : `FRET ${step.position.fret}`,
+                  tone: 'good',
+                },
+              ];
+            }
+            if (step.kind === 'mix') {
+              return [
+                { label: 'TARGET', value: step.degree ?? 'Interval', tone: 'accent' },
+                {
+                  label: 'SHAPE',
+                  value: step.shapeHint ?? `${stringName(step.position)} STRING`,
+                  tone: 'good',
+                  long: (step.shapeHint ?? '').length > 14,
+                },
+                {
+                  label: 'POSITION',
+                  value: hint
+                    ? (isOpen ? 'OPEN (FRET 0)' : isFret12 ? 'FRET 12 (HIGH)' : `FRET ${step.position.fret}`)
+                    : 'FROM ROOT',
+                  tone: hint ? 'good' : 'neutral',
+                },
+              ];
+            }
+            return [
+              { label: 'TARGET', value: step.degree ?? 'Interval', tone: 'accent' },
+              { label: 'STRING', value: `${stringName(step.position)} STRING`, tone: 'neutral' },
+              {
+                label: 'POSITION',
+                value: hint
+                  ? (isOpen ? 'OPEN (FRET 0)' : isFret12 ? 'FRET 12 (HIGH)' : `FRET ${step.position.fret}`)
+                  : 'UNASSISTED RECALL',
+                tone: hint ? 'good' : 'neutral',
+              },
+            ];
+          }
           const posVal = isOpen
             ? 'OPEN (FRET 0)'
             : isFret12
@@ -1231,7 +1316,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           detail: !isPrep && noiseNote
             ? noiseNote
             : hasCustomPrompt
-              ? `${step.prompt} · Follow green dot below`
+              ? `${step.prompt} · ${step.shapeHint ? `${step.shapeHint} · ` : ''}Follow green dot below`
               : isPrep
                 ? 'Get ready — follow green dot below'
                 : 'New note · Follow green dot below',
@@ -1314,7 +1399,9 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     return {
       cap: 'SESSION BRIEF',
       primary: activeLevel.kind === 'primer'
-        ? 'Read the 2-minute fretboard primer'
+        ? (activeLevel.id === 'primer-intervals'
+          ? 'Explore the intervals & scale pattern guide'
+          : 'Read the 2-minute fretboard primer')
         : previewString >= 0
           ? `Play ${activeLevel.title} (${stringDisplayName(tuning, previewString)} string)`
           : `Play ${activeLevel.title}`,
@@ -1568,7 +1655,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             ) : (
               <>
                 <div className="drawer-program-bar stage-program-bar">
-                  <TopLevelBar />
+                  <TopLevelBar recommendation={practiceRec} />
                 </div>
                 {savedSnap && (
                   <span className="step-pill">
@@ -1579,10 +1666,12 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             )}
           </div>
           <div className="live-head-r">
-            <span className="status">
-              <i className={`dot ${isRunning ? phase : isDone ? 'result' : ''}`} />
-              {phase === 'prep' ? 'GET READY' : phase === 'listen' ? 'LISTENING' : phase === 'collect' ? 'HOLDING' : phase === 'result' ? 'MIC OFF' : isDone ? 'COMPLETE' : savedSnap ? 'PAUSED' : 'STANDBY'}
-            </span>
+            {(isRunning || isDone || !savedSnap) && (
+              <span className="status">
+                <i className={`dot ${isRunning ? phase : isDone ? 'result' : ''}`} />
+                {phase === 'prep' ? 'GET READY' : phase === 'listen' ? 'LISTENING' : phase === 'collect' ? 'HOLDING' : phase === 'result' ? 'MIC OFF' : isDone ? 'COMPLETE' : 'STANDBY'}
+              </span>
+            )}
             {isRunning ? (
               <div className="head-actions">
                 <button
@@ -1614,11 +1703,16 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
               <div className="head-actions">
                 {savedSnap && selOpen && (
                   <button
-                    className="head-key neutral"
-                    title="Start over from step 1"
+                    type="button"
+                    className="head-key neutral icon-only"
+                    aria-label="Restart from step 1"
+                    title="Restart from step 1"
                     onClick={() => { clearSession(); if (activeLevel) void start(activeLevel, true); }}
                   >
-                    RESTART ↺
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                      <polyline points="3 3 3 8 8 8" />
+                    </svg>
                   </button>
                 )}
                 <button
@@ -1741,25 +1835,40 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                   )}
                 </div>
                 {!isRunning && !isDone && (() => {
-                  const pl = settings.placement;
-                  const nextTarget = pl
-                    ? !settings.progress[pl.recommendedLessonId]?.passed
-                      ? { group: 'lessons' as const, id: pl.recommendedLessonId, tag: 'LESSON' }
-                      : !settings.progress[pl.nextGateId]?.passed
-                        ? { group: 'trials' as const, id: pl.nextGateId, tag: 'GATE' }
-                        : { group: 'clinic' as const, id: pl.recommendedClinicId, tag: 'CLINIC' }
-                    : null;
-                  const nextTitle = nextTarget ? (levels.find((l) => l.id === nextTarget.id)?.title ?? nextTarget.id) : '';
-                  return pl && nextTarget ? (
+                  const recGroup = practiceRec.recommendedGroup;
+                  const recLv = practiceRec.targetLevel;
+                  const onTrack = recLv.id === activeLevel?.id;
+                  return (
                     <div className="drawer-plan-pill brief-plan-pill" data-testid="drawer-plan-pill">
-                      <span className="dp-badge">MY PLAN · STG {pl.placedStage}</span>
+                      <span className={`dp-badge mode-${recGroup}`}>
+                        COACH · {recGroup.toUpperCase()}
+                      </span>
+                      {onTrack ? (
+                        <button
+                          type="button"
+                          className="dp-jump"
+                          title={practiceRec.reason}
+                          onClick={() => setGuideOpen(true)}
+                        >
+                          ✓ ON TRACK · {practiceRec.headline}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="dp-jump"
+                          title={practiceRec.reason}
+                          onClick={() => settings.set({ lastGroup: recGroup, selectedLevelId: recLv.id })}
+                        >
+                          {recLv.title} ▶
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="dp-jump"
-                        title={`Jump to recommended ${nextTarget.tag.toLowerCase()}: ${nextTitle}`}
-                        onClick={() => settings.set({ lastGroup: nextTarget.group, selectedLevelId: nextTarget.id })}
+                        className="dp-guide-btn"
+                        title="When to use Lessons vs Trials vs Clinic"
+                        onClick={() => setGuideOpen(true)}
                       >
-                        {nextTarget.tag}: {nextTitle} ▶
+                        WHEN TO USE ?
                       </button>
                       {onOpenPlacement && (
                         <button
@@ -1772,18 +1881,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                         </button>
                       )}
                     </div>
-                  ) : onOpenPlacement ? (
-                    <div className="drawer-plan-pill brief-plan-pill empty" data-testid="drawer-plan-pill">
-                      <span className="dp-badge">NO PLAN YET</span>
-                      <button
-                        type="button"
-                        className="dp-jump"
-                        onClick={() => onOpenPlacement()}
-                      >
-                        TAKE 2-MIN SKILL CHECK ▶
-                      </button>
-                    </div>
-                  ) : null;
+                  );
                 })()}
               </div>
             </div>
@@ -1812,6 +1910,18 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             wide
           />
         </div>
+      )}
+
+      {guideOpen && (
+        <PracticeGuideModal
+          recommendation={practiceRec}
+          currentLevelId={activeLevel?.id}
+          onSelect={(g, id) => {
+            setGuideOpen(false);
+            settings.set({ lastGroup: g, selectedLevelId: id });
+          }}
+          onClose={() => setGuideOpen(false)}
+        />
       )}
 
       {isDone && showCompleteModal && activeLevel && passInfo && (

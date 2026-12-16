@@ -534,7 +534,7 @@ function recommendedLessonForStage(stage: number, masteredAll: boolean, answers:
   }
   if (stage === 2) return 'learn-octaves';
   if (stage === 3) return 'learn-enharmonic';
-  if (stage === 4) return 'learn-int-5th';
+  if (stage === 4) return 'primer-intervals';
   if (stage === 5) return 'learn-a-min-pent';
   return 'learn-triads-cfga';
 }

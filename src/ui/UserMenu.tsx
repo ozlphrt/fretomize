@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { exportUserProgress, importUserProgress } from '../store/backup';
 import { purgeDeletedUser, resetActiveUserStats } from '../store/db';
 import { useSettings } from '../store/settings';
 
@@ -9,7 +10,9 @@ export function UserMenu() {
   const [newName, setNewName] = useState('');
   const [confirmMode, setConfirmMode] = useState<'reset' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; tone: 'good' | 'bad' } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeUser = settings.users.find((u) => u.id === settings.activeUserId) ?? settings.users[0];
 
@@ -20,6 +23,7 @@ export function UserMenu() {
         setOpen(false);
         setAddingUser(false);
         setConfirmMode(null);
+        setNotice(null);
       }
     };
     const onKey = (e: KeyboardEvent) => {
@@ -27,6 +31,7 @@ export function UserMenu() {
         setOpen(false);
         setAddingUser(false);
         setConfirmMode(null);
+        setNotice(null);
       }
     };
     window.addEventListener('pointerdown', onDocDown);
@@ -85,6 +90,40 @@ export function UserMenu() {
     }
   }
 
+  async function handleExport() {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await exportUserProgress();
+      setNotice({
+        text: `Exported @${res.userName} · ${res.passedLevels} passed`,
+        tone: 'good',
+      });
+    } catch (e) {
+      setNotice({ text: (e as Error).message || 'Export failed', tone: 'bad' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportFile(file: File) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await importUserProgress(file);
+      setNotice({
+        text: `${res.createdUser ? 'Added' : 'Updated'} @${res.userName} · ${res.passedLevels} passed, ${res.attempts} notes`,
+        tone: 'good',
+      });
+    } catch (e) {
+      setNotice({ text: (e as Error).message || 'Import failed', tone: 'bad' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="topbar-user-wrap" ref={wrapRef}>
       <button
@@ -97,6 +136,7 @@ export function UserMenu() {
         onClick={() => {
           setOpen((v) => !v);
           setConfirmMode(null);
+          setNotice(null);
         }}
       >
         <span className="topbar-user-name">@{activeUser?.name ?? 'Player 1'}</span>
@@ -206,17 +246,58 @@ export function UserMenu() {
                 data-user-add-btn
                 onClick={() => {
                   setConfirmMode(null);
+                  setNotice(null);
                   setAddingUser(true);
                 }}
               >
                 + ADD NEW USER
               </button>
+              <div className="um-io-row">
+                <button
+                  type="button"
+                  className="um-action-btn"
+                  data-user-export-btn
+                  disabled={busy}
+                  title="Download this user's level progress, map history, and SRS cards as JSON"
+                  onClick={() => void handleExport()}
+                >
+                  EXPORT ↓
+                </button>
+                <button
+                  type="button"
+                  className="um-action-btn"
+                  data-user-import-btn
+                  disabled={busy}
+                  title="Import user progress from a JSON backup file"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  IMPORT ↑
+                </button>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void handleImportFile(file);
+                }}
+              />
+              {notice && (
+                <div className={`um-notice ${notice.tone}`} role="status">
+                  {notice.text}
+                </div>
+              )}
+              <div className="um-divider" />
               <button
                 type="button"
                 className="um-action-btn um-danger-link"
                 data-user-reset-btn
                 onClick={() => {
                   setAddingUser(false);
+                  setNotice(null);
                   setConfirmMode('reset');
                 }}
               >
@@ -229,6 +310,7 @@ export function UserMenu() {
                   data-user-remove-btn
                   onClick={() => {
                     setAddingUser(false);
+                    setNotice(null);
                     setConfirmMode('delete');
                   }}
                 >

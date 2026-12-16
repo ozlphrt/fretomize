@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { engine } from '../audio/engine';
-import { nearestNote, noteName, midiToFreq, centsOff } from '../music/notes';
+import { nearestNote, noteName } from '../music/notes';
 import { getTuning, positionsForMidi, TUNINGS, type Position } from '../music/fretboard';
 import { onsetMinLevel, useSettings } from '../store/settings';
 import { SevenSeg } from './SevenSeg';
 import { KnobNumber, KnobSelect, Toggle } from './Knob';
 import { Fretboard } from './Fretboard';
 import { stepVuSpring, type VuSpringState } from './vuSpring';
+import { formatFrettedPositions, matchOpenString } from './tunerMatch';
 
 export interface TunerReadingInfo {
   reading: { midi: number; cents: number; freq: number } | null;
@@ -330,6 +331,7 @@ export function Tuner({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const a4 = useSettings((s) => s.a4);
+  const accidental = useSettings((s) => s.accidental);
   const deviceId = useSettings((s) => s.deviceId);
   const setA4 = (v: number) => useSettings.getState().set({ a4: v });
   const tuningId = useSettings((s) => s.tuningId);
@@ -469,15 +471,9 @@ export function Tuner({
     }
   }
 
-  // Closest open string by pitch class (octave-agnostic: weak 41 Hz fundamental
-  // may register an octave up while still representing the same open string).
-  const fold = (c: number) => ((((c + 600) % 1200) + 1200) % 1200) - 600;
-  const strCents = (m: number) => (reading ? fold(centsOff(reading.freq, midiToFreq(m, a4))) : 0);
-  const target = reading
-    ? tuning.strings.reduce((best, m) => (Math.abs(strCents(m)) < Math.abs(strCents(best)) ? m : best))
-    : null;
-  const stringCents = target !== null ? strCents(target) : 0;
-  const octShift = reading && target !== null ? Math.round(Math.log2(reading.freq / midiToFreq(target, a4))) : 0;
+  // Open-string pegs light up only when tuning an actual open string (plus 1-oct-up allowance
+  // on sub-50 Hz lowest bass strings). Fretted notes display exact octave + fretboard spots.
+  const openMatch = reading ? matchOpenString(reading.freq, tuning, a4) : null;
   const inTune = !!(reading && Math.abs(reading.cents) <= 5);
 
   const tunerPos = reading ? positionsForMidi(reading.midi, tuning) : [];
@@ -526,21 +522,25 @@ export function Tuner({
                   </span>
                 </div>
                 <div className="crt-note-slot">
-                  <SevenSeg text={reading ? noteName(reading.midi) : '--'} color={inTune ? '#5eff9a' : '#ffa63a'} />
+                  <SevenSeg text={reading ? noteName(reading.midi, accidental) : '--'} color={inTune ? '#5eff9a' : '#ffa63a'} />
                 </div>
                 <div className="tuner-crt-footer">
                   <div className="pegs tuner-pegs" data-strings={tuning.strings.length}>
                     {tuning.strings.map((m, i) => (
-                      <span key={i} className={`peg ${target === m ? 'on' : ''}`}>{tuning.stringNames[i] ?? noteName(m)}</span>
+                      <span key={i} className={`peg ${openMatch?.stringIdx === i ? 'on' : ''}`}>{tuning.stringNames[i] ?? noteName(m)}</span>
                     ))}
                   </div>
                   <div className="tuner-msg">
                     {error ? (
                       <span className="chip bad">{error}</span>
-                    ) : target !== null ? (
-                      <span className={`chip ${Math.abs(stringCents) <= 5 ? 'good' : 'neutral'}`}>
-                        Nearest {noteName(target)} · {stringCents > 0 ? '+' : ''}{stringCents.toFixed(0)} ct
-                        {octShift !== 0 ? ` (${Math.abs(octShift)} oct ${octShift > 0 ? 'up' : 'down'})` : ''}
+                    ) : openMatch ? (
+                      <span className={`chip ${Math.abs(openMatch.cents) <= 5 ? 'good' : 'neutral'}`}>
+                        Open {tuning.stringNames[openMatch.stringIdx] ?? noteName(openMatch.openMidi)} · {openMatch.cents > 0 ? '+' : ''}{openMatch.cents.toFixed(0)} ct
+                        {openMatch.octShift !== 0 ? ' (1 oct up)' : ''}
+                      </span>
+                    ) : reading ? (
+                      <span className={`chip ${inTune ? 'good' : 'neutral'}`}>
+                        {formatFrettedPositions(reading.midi, tunerPos, tuning, accidental)}
                       </span>
                     ) : (
                       <span className="chip neutral">

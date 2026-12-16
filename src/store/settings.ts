@@ -404,9 +404,9 @@ export const useSettings = create<SettingsState>()(
 
 export function onsetMinLevel(noiseFloor: number, mode: 'bass' | 'guitar' = 'bass', roomGate: RoomGate = 'normal'): number {
   const base = mode === 'guitar'
-    ? Math.max(0.006, noiseFloor * 3.2)
-    : Math.max(0.012, noiseFloor * 4);
-  if (roomGate === 'quiet') return base * 0.85;
-  if (roomGate === 'noisy') return Math.max(base * 1.85, mode === 'guitar' ? 0.015 : 0.025);
+    ? Math.max(0.005, noiseFloor * 3.0)
+    : Math.max(0.007, noiseFloor * 3.6);
+  if (roomGate === 'quiet') return base * 0.8;
+  if (roomGate === 'noisy') return Math.max(base * 1.5, mode === 'guitar' ? 0.010 : 0.013);
   return base;
 }

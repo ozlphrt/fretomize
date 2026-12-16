@@ -130,24 +130,60 @@ export function detectPitch(
       // For rational alias lags (mul > 1, e.g. 2*T0/3), chosen isn't the dominant overtone
       if (mul > 1 && chosenMag > domMag * 0.5) continue;
 
-      let nonMultEnergy = 0;
+      let h1Energy = 0;
+      let upperEnergy = 0;
       const maxH = Math.min(k * 2 + 1, Math.floor((sampleRate * 0.45) / fSub));
       for (let h = 1; h <= maxH; h++) {
-        if (h % k === 0) continue;
+        // For k=4, only odd harmonics distinguish fSub from 2*fSub
+        if (k === 4 ? h % 2 === 0 : h % k === 0) continue;
         const fh = h * fSub;
         if (isMainsHum(fh)) continue;
         const mag = goertzelMag(buf, sampleRate, fh);
-        nonMultEnergy += mag * mag;
+        if (h === 1) h1Energy += mag * mag;
+        else upperEnergy += mag * mag;
       }
       const refMag = Math.max(chosenMag, domMag);
-      const ratio = refMag > 0 ? Math.sqrt(nonMultEnergy) / refMag : 0;
-      if (ratio >= 0.08) {
+      const h1Ratio = refMag > 0 ? Math.sqrt(h1Energy) / refMag : 0;
+      const upperRatio = refMag > 0 ? Math.sqrt(upperEnergy) / refMag : 0;
+      const totalRatio = refMag > 0 ? Math.sqrt(h1Energy + upperEnergy) / refMag : 0;
+      const confirmed =
+        k === 2 || k === 4
+          ? upperRatio >= 0.12 || h1Ratio >= 0.35
+          : totalRatio >= 0.08 && (upperRatio >= 0.06 || h1Ratio >= 0.25);
+      if (confirmed) {
         bestLag = sub;
         bestScore = nsdf[sub];
       }
     }
   }
   chosen = bestLag;
+
+  // Sympathetic sub-octave guard: if a weak unmuted open lower string (e.g. open D2=73.4 Hz
+  // ringing faintly under fretted D3=146.8 Hz on G string) pulls NSDF down an octave, promote
+  // back to the half-lag peak unless genuine lower-octave fundamental or odd overtones exist.
+  const halfTarget = chosen / 2;
+  if (halfTarget >= minLag + 1) {
+    let halfPeak = -1;
+    const lo = Math.max(minLag, Math.min(Math.floor(halfTarget) - 2, Math.floor(halfTarget * 0.95)));
+    const hi = Math.min(maxLag - 1, Math.max(Math.ceil(halfTarget) + 2, Math.ceil(halfTarget * 1.05)));
+    for (let t = lo; t <= hi; t++) {
+      if (nsdf[t] > nsdf[t - 1] && nsdf[t] >= nsdf[t + 1]) {
+        if (halfPeak < 0 || nsdf[t] > nsdf[halfPeak]) halfPeak = t;
+      }
+    }
+    if (halfPeak > 0 && nsdf[halfPeak] >= 0.68 * nsdf[chosen]) {
+      const fLow = sampleRate / chosen;
+      const fHigh = sampleRate / halfPeak;
+      const mag1 = goertzelMag(buf, sampleRate, fLow);
+      const mag2 = goertzelMag(buf, sampleRate, fHigh);
+      const mag3 = 3 * fLow < sampleRate * 0.45 ? goertzelMag(buf, sampleRate, 3 * fLow) : 0;
+      const mag5 = 5 * fLow < sampleRate * 0.45 ? goertzelMag(buf, sampleRate, 5 * fLow) : 0;
+      const oddUpper = Math.hypot(mag3, mag5);
+      if (mag2 > 0 && mag1 < 0.45 * mag2 && oddUpper < 0.1 * mag2) {
+        chosen = halfPeak;
+      }
+    }
+  }
 
   // Parabolic interpolation
   const a = nsdf[chosen - 1];

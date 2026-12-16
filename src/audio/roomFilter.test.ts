@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ScoreFrame } from '../drill/scoring';
 import { midiToFreq } from '../music/notes';
-import { classifyRoomNoise, onsetRatioForGate, ROOM_GATES } from './roomFilter';
+import { onsetMinLevel } from '../store/settings';
+import { classifyRoomNoise, foldOctaveJitter, onsetRatioForGate, ROOM_GATES } from './roomFilter';
 
 const t0 = 1000;
 
@@ -224,5 +225,60 @@ describe('roomFilter — speech vs plucked-note rejection', () => {
         }),
       ).toEqual({ reject: false });
     }
+  });
+
+  it('accepts quieter faster-decaying G-string fret-7 (D3) notes in normal and noisy modes', () => {
+    const fret7Frames = makeSteadyFrames(50, 4, 0.84, [0, 3, -2, 2]).map((f) => ({ ...f, rms: 0.016 }));
+    for (const gate of ['normal', 'noisy'] as const) {
+      expect(
+        classifyRoomNoise({
+          frames: fret7Frames,
+          onsetT: t0,
+          a4: 440,
+          midiRange: [28, 55],
+          mode: 'bass',
+          roomGate: gate,
+          targetMidi: 50,
+        }),
+      ).toEqual({ reject: false });
+    }
+  });
+
+  it('lets a 2nd-harmonic octave ring on upper frets (D4 for D3) pass room filter for scoring feedback', () => {
+    const octUpFrames = makeSteadyFrames(62, 5, 0.86);
+    expect(
+      classifyRoomNoise({
+        frames: octUpFrames,
+        onsetT: t0,
+        a4: 440,
+        midiRange: [28, 55],
+        mode: 'bass',
+        roomGate: 'noisy',
+        targetMidi: 50,
+      }),
+    ).toEqual({ reject: false });
+
+    const unrelatedHighNoise = makeSteadyFrames(83, 6, 0.88);
+    expect(
+      classifyRoomNoise({
+        frames: unrelatedHighNoise,
+        onsetT: t0,
+        a4: 440,
+        midiRange: [28, 55],
+        mode: 'bass',
+        roomGate: 'noisy',
+        targetMidi: 50,
+      }),
+    ).toEqual({ reject: true, reason: 'out-of-range' });
+  });
+
+  it('scales onsetMinLevel proportionally from calibrated quiet floor while guarding loud rooms', () => {
+    expect(onsetMinLevel(0.0012, 'bass', 'noisy')).toBeLessThanOrEqual(0.015);
+    expect(onsetMinLevel(0.01, 'bass', 'noisy')).toBeGreaterThanOrEqual(0.05);
+  });
+
+  it('foldOctaveJitter keeps the majority octave (D3=50 over stray open D2=38) while folding 50/50 low-E bounce down', () => {
+    expect(foldOctaveJitter([50, 50, 50, 50, 50, 50, 50, 38]).every((m) => m === 50)).toBe(true);
+    expect(foldOctaveJitter([30, 42, 30, 42, 30, 42]).every((m) => m === 30)).toBe(true);
   });
 });

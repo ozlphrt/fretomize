@@ -12,7 +12,7 @@ import {
   type VoiceOption,
 } from '../audio/speech';
 import { getTuning } from '../music/fretboard';
-import { exportBackup, importBackup } from '../store/backup';
+import { exportUserProgress, importUserProgress } from '../store/backup';
 import { onsetMinLevel, useSettings } from '../store/settings';
 import { LedBar } from './Leds';
 
@@ -358,18 +358,37 @@ export function Settings({
               {s.placement ? 'RETAKE SKILL CHECK ▶' : 'SKILL CHECK ▶'}
             </button>
           )}
-          <button type="button" className="hw-action cream" onClick={() => void exportBackup()}>
+          <button
+            type="button"
+            className="hw-action cream"
+            onClick={() =>
+              void exportUserProgress()
+                .then((res) =>
+                  setMsg(`Exported @${res.userName} (${res.passedLevels} passed, ${res.attempts} notes)`),
+                )
+                .catch((err: Error) => setMsg(err.message))
+            }
+          >
             EXPORT
           </button>
           <label className="hw-action cream setup-import-btn">
             <span>IMPORT</span>
             <input
               type="file"
-              accept="application/json"
+              accept="application/json,.json"
               style={{ display: 'none' }}
               onChange={async (e) => {
                 const f = e.target.files?.[0];
-                if (f) setMsg(await importBackup(f).then(() => 'Backup imported — reload to apply').catch((err: Error) => err.message));
+                e.target.value = '';
+                if (f) {
+                  setMsg(
+                    await importUserProgress(f)
+                      .then((res) =>
+                        `Imported @${res.userName} (${res.passedLevels} passed, ${res.attempts} notes)`,
+                      )
+                      .catch((err: Error) => err.message),
+                  );
+                }
               }}
             />
           </label>

@@ -1835,6 +1835,18 @@ html[data-theme="light"] .um-action-btn.um-danger-link:hover {
   color: #7a1c10;
 }
 
+html[data-theme="light"] .um-notice.good {
+  background: #d8efdf;
+  border-color: #57a974;
+  color: #09582c;
+}
+
+html[data-theme="light"] .um-notice.bad {
+  background: #f3dedb;
+  border-color: #b54535;
+  color: #7a1c10;
+}
+
 html[data-theme="light"] .um-confirm {
   background: rgba(200, 62, 42, .1);
   border-color: rgba(180, 52, 34, .34);
@@ -2021,3 +2033,129 @@ html[data-theme="light"] .hw-float.grade-great { color: #096e35; }
 html[data-theme="light"] .hw-float.grade-good { color: #1948a8; }
 html[data-theme="light"] .hw-float.grade-wrong,
 html[data-theme="light"] .hw-float.grade-miss { color: #a82012; }
+
+
+/* ---------- Light Theme: Stage 4 Primer, Coach Advisor & Practice Guide Modal ---------- */
+html[data-theme="light"] .lvl-dd-coach {
+  background: rgba(15, 128, 60, .1);
+  border-bottom-color: rgba(15, 128, 60, .25);
+  color: #0d5e2d;
+}
+
+html[data-theme="light"] .dp-badge.mode-trials {
+  background: rgba(25, 98, 175, .12);
+  color: #134a85;
+  border-color: rgba(25, 98, 175, .32);
+}
+
+html[data-theme="light"] .dp-badge.mode-clinic {
+  background: rgba(15, 128, 60, .12);
+  color: #0d5e2d;
+  border-color: rgba(15, 128, 60, .34);
+}
+
+html[data-theme="light"] .module .notes-bay.hero-notes .brief-plan-pill button.dp-guide-btn {
+  background: #e1dbd0 !important;
+  border-color: #b0a899 !important;
+  color: #2e2a24 !important;
+}
+
+html[data-theme="light"] .module .notes-bay.hero-notes .brief-plan-pill button.dp-guide-btn:hover {
+  border-color: #b85804 !important;
+  color: #8c3b00 !important;
+}
+
+html[data-theme="light"] .pg-rec-banner {
+  background: #f5ebd8;
+  border-color: #cca25e;
+}
+
+html[data-theme="light"] .pg-mode-card {
+  background: #efebe2;
+  border-color: #c5bdb0;
+}
+
+html[data-theme="light"] .pg-mode-card.rec {
+  background: #e3f2e7;
+  border-color: #3a9c5f;
+}
+
+html[data-theme="light"] .pg-mode-badge {
+  background: rgba(18, 128, 60, .14);
+  color: #0d5e2d;
+  border-color: rgba(18, 128, 60, .4);
+}
+
+html[data-theme="light"] .pg-mode-cta.neutral {
+  background: #e2dcd0;
+  border-color: #b4ac9d;
+  color: #2c2720;
+}
+
+html[data-theme="light"] .primer-root-bar {
+  background: #e8e2d6;
+  border-color: #c4bcb0;
+}
+
+html[data-theme="light"] .primer-root-btn {
+  background: #f4f0e8;
+  border-color: #bab2a4;
+  color: #2a241c;
+}
+
+html[data-theme="light"] .primer-coach-card {
+  background: #efeae0;
+  border-color: #c6beb0;
+}
+
+html[data-theme="light"] .primer-coach-card.focus {
+  background: #e5f3e9;
+  border-color: #4aa86d;
+}
+
+html[data-theme="light"] .primer-coach-card.focus .primer-coach-tag {
+  color: #0d5e2d;
+}
+
+html[data-theme="light"] .primer-coach-card.avoid {
+  background: #f8e9e6;
+  border-color: #d4796e;
+}
+
+html[data-theme="light"] .primer-coach-card.avoid .primer-coach-tag {
+  color: #9e2215;
+}
+
+html[data-theme="light"] .primer-steps-list {
+  background: #f5ebd8;
+  border-color: #cca25e;
+}
+
+html[data-theme="light"] .module .live-head button.head-key.neutral.icon-only,
+html[data-theme="light"] .rack.main-console.with-drawer .module .live-head button.head-key.neutral.icon-only {
+  border: .12rem solid #998160 !important;
+  background: linear-gradient(180deg, #ebe3d5 0%, #d9cab2 58%, #cab799 100%) !important;
+  color: #362009 !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, .68),
+    inset 0 -.1rem .16rem rgba(80, 50, 10, .14),
+    0 .12rem .22rem rgba(0, 0, 0, .16) !important;
+}
+
+html[data-theme="light"] .module .live-head button.head-key.neutral.icon-only:hover,
+html[data-theme="light"] .rack.main-console.with-drawer .module .live-head button.head-key.neutral.icon-only:hover {
+  filter: brightness(1.03);
+  color: #260f00 !important;
+  box-shadow:
+    0 0 .45rem rgba(215, 118, 18, .26),
+    inset 0 1px 1px rgba(255, 255, 255, .75),
+    0 .14rem .24rem rgba(0, 0, 0, .18) !important;
+}
+
+html[data-theme="light"] .live-head .step-pill,
+html[data-theme="light"] .rack.main-console.with-drawer .live-head .step-pill {
+  color: #8f3e00;
+  background: #e7e2d7;
+  border-color: #b5ae9f;
+  box-shadow: inset 0 .08rem .18rem rgba(60, 40, 10, .16);
+}

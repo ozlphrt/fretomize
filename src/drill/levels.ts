@@ -33,6 +33,8 @@ export interface Step {
   patternLen?: number;
   /** Enforce exact octave match for this step regardless of user knob */
   strictOctave?: boolean;
+  /** Fretboard geometry move hint from preceding root (e.g. "1 str up, 1 fret back") */
+  shapeHint?: string;
 }
 
 export interface Item {

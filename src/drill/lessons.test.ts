@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getLevels, isUnlocked, LEVELS } from './levels';
+import { resolveNextLevel } from './nextLevel';
 import { cellStatus, cellStrength, newCell, reviewCell, cellPriority, type Cell } from './cells';
 import { getTuning, TUNINGS } from '../music/fretboard';
 import { isNatural, pitchClass } from '../music/notes';
@@ -232,6 +233,76 @@ describe('lesson & trial plans', () => {
       expect(item.steps[1].patternIdx).toBe(1);
       expect(item.steps[0].patternLen).toBe(2);
       expect(item.steps[1].patternLen).toBe(2);
+    }
+  });
+
+  it('starts Stage 4 with primer-intervals requiring learn-all and transitions into learn-int-5th', () => {
+    const stage4Lessons = LEVELS.filter(
+      (l) => l.group === 'lessons' && l.stage === 'Stage 4 · Essential Intervals',
+    );
+    expect(stage4Lessons[0]?.id).toBe('primer-intervals');
+    expect(stage4Lessons[0]?.kind).toBe('primer');
+    expect(stage4Lessons[0]?.requires).toBe('learn-all');
+
+    const gateTrial = level('learn-all');
+    const prog = { 'learn-all': { passed: true } };
+    expect(isUnlocked(stage4Lessons[0], prog, LEVELS)).toBe(true);
+    const unlockedRec = resolveNextLevel(gateTrial, LEVELS, prog, false);
+    expect(unlockedRec?.level.id).toBe('primer-intervals');
+
+    const afterPrimerRec = resolveNextLevel(stage4Lessons[0], LEVELS, prog, false);
+    expect(afterPrimerRec?.level.id).toBe('learn-int-5th');
+  });
+
+  it('builds 3-phase 16-step Root -> Interval plans with shapeHint and exact semitones', () => {
+    const specs = [
+      { id: 'learn-int-5th', expectedDeltas: [7] },
+      { id: 'learn-int-maj3', expectedDeltas: [4] },
+      { id: 'learn-int-min3', expectedDeltas: [3] },
+      { id: 'learn-int-7th', expectedDeltas: [10, 11] },
+    ] as const;
+
+    for (const t of TUNINGS) {
+      const levels = getLevels(t.strings.length);
+      const tCtx: PlanCtx = { tuning: t, cells: {}, acc: 'sharp', now: Date.now() };
+      for (const { id, expectedDeltas } of specs) {
+        const lv = levels.find((l) => l.id === id)!;
+        expect(lv, `${id} missing for ${t.id}`).toBeDefined();
+        const steps = lv.plan!(tCtx);
+        expect(steps).toHaveLength(16);
+
+        const seenDeltas = new Set<number>();
+        for (let pair = 0; pair < 8; pair++) {
+          const r = steps[pair * 2];
+          const target = steps[pair * 2 + 1];
+          const expectedKind = pair < 2 ? 'intro' : pair < 4 ? 'mix' : 'final';
+
+          expect(r.kind).toBe(expectedKind);
+          expect(target.kind).toBe(expectedKind);
+          expect(r.patternIdx).toBe(0);
+          expect(target.patternIdx).toBe(1);
+          expect(r.patternLen).toBe(2);
+          expect(target.patternLen).toBe(2);
+          expect(r.strictOctave).toBe(true);
+          expect(target.strictOctave).toBe(true);
+          expect(r.position.fret).toBeGreaterThanOrEqual(0);
+          expect(r.position.fret).toBeLessThanOrEqual(12);
+          expect(target.position.fret).toBeGreaterThanOrEqual(0);
+          expect(target.position.fret).toBeLessThanOrEqual(12);
+
+          if (expectedKind !== 'final') {
+            expect(target.shapeHint?.trim().length).toBeGreaterThan(0);
+          }
+
+          const delta = target.midi - r.midi;
+          expect(expectedDeltas).toContain(delta);
+          seenDeltas.add(delta);
+        }
+
+        for (const d of expectedDeltas) {
+          expect(seenDeltas.has(d), `${id} on ${t.id} missing delta ${d}`).toBe(true);
+        }
+      }
     }
   });
 });

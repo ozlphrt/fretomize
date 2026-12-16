@@ -11139,6 +11139,37 @@ button.top-lvl-screen {
   color: #ffb8af;
 }
 
+.um-io-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .2rem;
+}
+
+.um-io-row .um-action-btn {
+  text-align: center;
+}
+
+.um-notice {
+  padding: .28rem .42rem;
+  border-radius: .24rem;
+  font-family: var(--mono);
+  font-size: .64rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.um-notice.good {
+  background: rgba(39, 200, 107, .14);
+  border: 1px solid rgba(94, 255, 154, .35);
+  color: #8affb5;
+}
+
+.um-notice.bad {
+  background: rgba(255, 76, 58, .15);
+  border: 1px solid rgba(255, 92, 72, .4);
+  color: #ffb0a6;
+}
+
 .um-add-form {
   display: flex;
   align-items: center;
@@ -11740,5 +11771,464 @@ button.top-lvl-screen {
   100% {
     opacity: 0;
     transform: translate(-50%, -155%) scale(.94);
+  }
+}
+
+
+/* ---------- Stage 4 Primer, Coach Advisor, Practice Guide Modal & Compact Icon Key ---------- */
+.module .live-head button.head-key.neutral.icon-only,
+.rack.main-console.with-drawer .module .live-head button.head-key.neutral.icon-only {
+  width: 2.1rem !important;
+  min-width: 2.1rem !important;
+  height: 2.1rem !important;
+  min-height: 2.1rem !important;
+  box-sizing: border-box !important;
+  padding: 0 !important;
+  border-radius: .35rem !important;
+  border: .13rem solid #120900 !important;
+  background: linear-gradient(180deg, #5a4328 0%, #3a2917 58%, #24180c 100%) !important;
+  color: #ffd9a0 !important;
+  box-shadow:
+    0 0 .45rem rgba(255, 166, 45, .22),
+    inset 0 1px 1px rgba(255, 224, 170, .35),
+    inset 0 -.12rem .2rem rgba(0, 0, 0, .55),
+    0 .14rem .26rem #000 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: transform .1s ease, box-shadow .15s ease, filter .15s ease;
+}
+
+.module .live-head button.head-key.neutral.icon-only:hover,
+.rack.main-console.with-drawer .module .live-head button.head-key.neutral.icon-only:hover {
+  filter: brightness(1.12);
+  color: #fff2d6 !important;
+  box-shadow:
+    0 0 .7rem rgba(255, 166, 45, .42),
+    inset 0 1px 1px rgba(255, 235, 195, .48),
+    inset 0 -.12rem .2rem rgba(0, 0, 0, .55),
+    0 .16rem .3rem #000 !important;
+}
+
+.module .live-head button.head-key.neutral.icon-only:active,
+.rack.main-console.with-drawer .module .live-head button.head-key.neutral.icon-only:active {
+  transform: translateY(1px);
+}
+
+.module .live-head button.head-key.icon-only svg {
+  display: block;
+}
+
+.live-head .step-pill,
+.rack.main-console.with-drawer .live-head .step-pill {
+  height: 2.1rem;
+  min-height: 2.1rem;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 .68rem;
+  border-radius: .35rem;
+  border: .1rem solid #2c241b;
+  background: #0c0603;
+  box-shadow: inset 0 .14rem .3rem #000;
+}
+
+.module .top-seg button {
+  position: relative;
+}
+
+.seg-rec-dot {
+  position: absolute;
+  top: .22rem;
+  right: .22rem;
+  width: .36rem;
+  height: .36rem;
+  border-radius: 50%;
+  background: #3de07a;
+  box-shadow: 0 0 .35rem rgba(61, 224, 122, .85);
+  pointer-events: none;
+}
+
+.lvl-dd-coach {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .42rem .75rem;
+  background: rgba(61, 224, 122, .08);
+  border-bottom: 1px solid rgba(61, 224, 122, .22);
+  font-family: var(--mono);
+  font-size: .64rem;
+  color: #b7f5ce;
+}
+
+.lvl-dd-coach-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.module button.lvl-dd-coach-go {
+  flex: 0 0 auto;
+  background: linear-gradient(180deg, #ffbe58, #d98212) !important;
+  color: #1c1002 !important;
+  border: 1px solid #8a4e05 !important;
+  border-radius: .24rem !important;
+  font-family: var(--mono);
+  font-size: .62rem !important;
+  font-weight: 800;
+  padding: .16rem .46rem !important;
+  cursor: pointer;
+}
+
+.dp-badge.mode-trials {
+  background: rgba(94, 200, 255, .14);
+  color: #9ad8ff;
+  border-color: rgba(94, 200, 255, .36);
+}
+
+.dp-badge.mode-clinic {
+  background: rgba(61, 224, 122, .14);
+  color: #8df5b4;
+  border-color: rgba(61, 224, 122, .38);
+}
+
+.module .notes-bay.hero-notes .brief-plan-pill button.dp-guide-btn {
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, .06) !important;
+  border: 1px solid #3c4252 !important;
+  border-radius: .24rem !important;
+  box-shadow: none !important;
+  color: #d6dbe6 !important;
+  font-family: var(--mono);
+  font-size: .6rem !important;
+  font-weight: 700;
+  letter-spacing: .04em;
+  padding: .14rem .42rem !important;
+}
+
+.module .notes-bay.hero-notes .brief-plan-pill button.dp-guide-btn:hover {
+  border-color: #ffb84d !important;
+  color: #ffb84d !important;
+}
+
+/* Practice Guide Modal */
+.practice-guide-modal {
+  max-width: min(56rem, 94vw);
+}
+
+.pg-rec-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .85rem 1rem;
+  border-radius: .45rem;
+  background: rgba(255, 166, 58, .08);
+  border: 1px solid rgba(255, 166, 58, .32);
+  margin-bottom: .9rem;
+}
+
+.pg-rec-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pg-rec-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-bottom: .3rem;
+}
+
+.pg-rec-headline {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--silk);
+}
+
+.pg-rec-reason {
+  margin: 0;
+  font-size: .82rem;
+  line-height: 1.45;
+  color: var(--ink-dim);
+}
+
+.pg-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .75rem;
+}
+
+.pg-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  padding: .85rem;
+  border-radius: .45rem;
+  background: rgba(12, 14, 19, .72);
+  border: 1px solid #2b2f3b;
+}
+
+.pg-mode-card.rec {
+  border-color: rgba(61, 224, 122, .62);
+  background: rgba(20, 36, 26, .48);
+  box-shadow: 0 0 .9rem rgba(61, 224, 122, .12);
+}
+
+.pg-mode-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .45rem;
+}
+
+.pg-mode-head h3 {
+  margin: 0;
+  font-size: .95rem;
+  letter-spacing: .08em;
+  color: var(--silk);
+}
+
+.pg-mode-role {
+  font-size: .72rem;
+  color: var(--orange-label);
+  margin-top: .14rem;
+}
+
+.pg-mode-badge {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: .56rem;
+  font-weight: 800;
+  letter-spacing: .05em;
+  padding: .16rem .38rem;
+  border-radius: .2rem;
+  background: rgba(61, 224, 122, .18);
+  color: #7df5ac;
+  border: 1px solid rgba(61, 224, 122, .46);
+}
+
+.pg-mode-block span {
+  display: block;
+  font-family: var(--mono);
+  font-size: .6rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: var(--ink-dim);
+  margin-bottom: .18rem;
+}
+
+.pg-mode-block p {
+  margin: 0;
+  font-size: .78rem;
+  line-height: 1.45;
+  color: var(--silk);
+}
+
+.pg-mode-cta {
+  margin-top: auto;
+  width: 100%;
+  padding: .48rem .7rem;
+  border-radius: .3rem;
+  font-family: var(--mono);
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  cursor: pointer;
+}
+
+.pg-mode-cta.amber {
+  background: linear-gradient(180deg, #ffbe58, #d98212);
+  color: #1c1002;
+  border: 1px solid #8a4e05;
+}
+
+.pg-mode-cta.neutral {
+  background: rgba(255, 255, 255, .07);
+  color: var(--silk);
+  border: 1px solid #3c4252;
+}
+
+/* Stage 4 Interactive Intervals Primer */
+.primer-card {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+}
+
+.primer-root-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .55rem;
+  padding: .45rem .65rem;
+  border-radius: .35rem;
+  background: rgba(0, 0, 0, .28);
+  border: 1px solid #2b2f3a;
+}
+
+.primer-root-lbl {
+  font-family: var(--mono);
+  font-size: .64rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: var(--orange-label);
+}
+
+.primer-root-btns {
+  display: inline-flex;
+  gap: .28rem;
+}
+
+.primer-root-btn {
+  min-width: 1.85rem;
+  padding: .22rem .48rem;
+  border-radius: .24rem;
+  border: 1px solid #3c4250;
+  background: rgba(255, 255, 255, .05);
+  color: var(--silk);
+  font-family: var(--mono);
+  font-size: .72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.primer-root-btn.active {
+  background: linear-gradient(180deg, #ffbe58, #d98212);
+  color: #1c1002;
+  border-color: #8a4e05;
+}
+
+.primer-root-pos {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: .68rem;
+  color: var(--ink-dim);
+}
+
+.primer-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+
+.primer-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+  font-size: .74rem;
+  color: var(--silk);
+}
+
+.primer-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: .36rem;
+}
+
+.primer-leg-dot {
+  width: .62rem;
+  height: .62rem;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, .35);
+}
+
+.primer-audio-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+
+.primer-coach-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+}
+
+.primer-coach-card {
+  padding: .68rem .8rem;
+  border-radius: .38rem;
+  background: rgba(12, 14, 19, .62);
+  border: 1px solid #2b2f3b;
+}
+
+.primer-coach-card.focus {
+  border-color: rgba(61, 224, 122, .4);
+  background: rgba(24, 48, 32, .32);
+}
+
+.primer-coach-card.avoid {
+  border-color: rgba(255, 107, 91, .4);
+  background: rgba(54, 24, 20, .32);
+}
+
+.primer-coach-tag {
+  display: block;
+  font-family: var(--mono);
+  font-size: .6rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+  color: var(--orange-label);
+  margin-bottom: .24rem;
+}
+
+.primer-coach-card.focus .primer-coach-tag {
+  color: #7df5ac;
+}
+
+.primer-coach-card.avoid .primer-coach-tag {
+  color: #ff9c92;
+}
+
+.primer-coach-card p {
+  margin: 0;
+  font-size: .8rem;
+  line-height: 1.44;
+  color: var(--silk);
+}
+
+.primer-steps-list {
+  margin: 0;
+  padding: .55rem .9rem;
+  list-style: none;
+  border-radius: .35rem;
+  background: rgba(255, 166, 58, .08);
+  border: 1px solid rgba(255, 166, 58, .26);
+  display: flex;
+  flex-direction: column;
+  gap: .28rem;
+  font-size: .78rem;
+  color: var(--silk);
+}
+
+.primer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  padding-top: .2rem;
+}
+
+.primer-foot-step {
+  font-family: var(--mono);
+  font-size: .68rem;
+  color: var(--ink-dim);
+}
+
+@media (max-width: 720px) {
+  .pg-rec-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pg-modes-grid,
+  .primer-coach-grid {
+    grid-template-columns: 1fr;
   }
 }
