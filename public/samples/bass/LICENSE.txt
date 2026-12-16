@@ -1,0 +1,9 @@
+Sampled fingerstyle electric bass audio files in this directory are from
+FluidR3_GM (Frank Wen), rendered via gleitz/midi-js-soundfonts:
+https://github.com/gleitz/midi-js-soundfonts/tree/gh-pages/FluidR3_GM/electric_bass_finger-mp3
+
+Licensed under the Creative Commons Attribution 3.0 Unported (CC BY 3.0) license:
+https://creativecommons.org/licenses/by/3.0/
+
+Files:
+B0.mp3, E1.mp3, G1.mp3, A1.mp3, C2.mp3, D2.mp3, F2.mp3, G2.mp3, A2.mp3, C3.mp3, E3.mp3, G3.mp3

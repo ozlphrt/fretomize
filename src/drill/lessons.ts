@@ -31,6 +31,9 @@ export interface PlanStep {
   patternLen?: number;
   strictOctave?: boolean;
   shapeHint?: string;
+  anyString?: boolean;
+  octaveAboveRoot?: boolean;
+  flowInPattern?: boolean;
 }
 
 type Pos = [string: number, fret: number];
@@ -346,56 +349,115 @@ export function describeIntervalMove(rS: number, rF: number, tS: number, tF: num
 }
 
 /**
- * Progressive 3-phase interval lesson (16 steps = 8 Root -> Interval pairs):
- * 1. Pairs 0-1 (intro): guided visual dot + shape formula at a canonical fretted root
- * 2. Pairs 2-3 (mix): shape-hinted active practice without showing the target dot
- * 3. Pairs 4-7 (final): independent recall across varied roots
+ * Learn-first continuous 4-note ascending arpeggio lesson (24 steps = 2 chords x 3 runs x 4 notes):
+ * - Stays on Chord 1 for 3 straight runs (intro guided -> mix box hint -> final clean), then Chord 2
+ * - Accepts any string / any octave (`anyString: true`), with smart higher-octave check on Octave step
+ * - Smooth continuous flow (`flowInPattern: true`) without mid-arpeggio voice interruptions
  */
-function intervalLessonPlan(
-  specs: readonly IntervalLessonSpec[],
-  roots: readonly number[] = [9, 0, 5, 7, 2, 4, 10, 0],
+function chordPatternLearnPlan(
+  qualityLabel: string,
+  intervals: readonly [number, number, number, number],
+  degrees: readonly [string, string, string, string],
+  roots: readonly [number, number],
+  minRootFret = 1,
 ) {
   return (ctx: PlanCtx): PlanStep[] => {
     const steps: PlanStep[] = [];
-    roots.forEach((rootPc, idx) => {
-      const spec = specs[idx % specs.length];
-      const preferFret = idx < 4 ? 5 : idx % 2 === 0 ? 5 : 3;
-      const minRootFret = idx < 4 ? (spec.semitones === 3 ? 2 : spec.semitones === 4 ? 1 : 1) : 0;
-      const seq = findBoxSequence(ctx.tuning, rootPc, [0, spec.semitones], preferFret, minRootFret);
+    roots.forEach((rootPc, rootIdx) => {
+      const seq = findBoxSequence(ctx.tuning, rootPc, intervals, 5, minRootFret);
+      if (seq.length < 4) return;
+      const [rS, rF] = seq[0];
+      const rName = nm(rootPc, ctx.acc);
+      const itemTitle = `${rName} ${qualityLabel}`;
+      const runs: { kind: StepKind; seg: string }[] = [
+        { kind: 'intro', seg: `ci${rootIdx}` },
+        { kind: 'mix', seg: `cm${rootIdx}` },
+        { kind: 'final', seg: 'final' },
+      ];
+      for (const run of runs) {
+        seq.forEach(([s, f], i) => {
+          const deg = degrees[i];
+          const noteNm = nm(pitchClass(ctx.tuning.strings[s] + f), ctx.acc);
+          const prompt =
+            run.kind === 'intro'
+              ? `${itemTitle}: ${deg} (${noteNm})`
+              : `${itemTitle}: ${deg} (${i + 1}/4)`;
+          steps.push({
+            ...mk(ctx, s, f, run.seg, run.kind, undefined, prompt),
+            itemTitle,
+            degree: deg,
+            patternIdx: i,
+            patternLen: 4,
+            strictOctave: false,
+            anyString: true,
+            flowInPattern: true,
+            octaveAboveRoot: i === 3,
+            ...(i > 0 && run.kind !== 'final' ? { shapeHint: describeIntervalMove(rS, rF, s, f) } : {}),
+          });
+        });
+      }
+    });
+    return steps;
+  };
+}
+
+/**
+ * Learn-first any-string interval lesson (12 steps = 6 Root -> Interval pairs):
+ * - Stays on Root 1 (intro -> mix), then Root 2 (intro -> mix), then 2 short final pairs
+ * - Accepts any string & any octave (`anyString: true`) with optional visual box hint
+ */
+function intervalLessonPlan(
+  specs: readonly IntervalLessonSpec[],
+  roots: readonly [number, number] = [7, 0],
+) {
+  return (ctx: PlanCtx): PlanStep[] => {
+    const pairs: { rootPc: number; kind: StepKind; seg: string }[] = [
+      { rootPc: roots[0], kind: 'intro', seg: 'ii0' },
+      { rootPc: roots[0], kind: 'mix', seg: 'im0' },
+      { rootPc: roots[1], kind: 'intro', seg: 'ii1' },
+      { rootPc: roots[1], kind: 'mix', seg: 'im1' },
+      { rootPc: roots[0], kind: 'final', seg: 'final' },
+      { rootPc: roots[1], kind: 'final', seg: 'final' },
+    ];
+    const steps: PlanStep[] = [];
+    pairs.forEach((pair, pairIdx) => {
+      const specIdx = pairIdx >= 4 ? pairIdx % specs.length : Math.floor(pairIdx / 2) % specs.length;
+      const spec = specs[specIdx];
+      const seq = findBoxSequence(ctx.tuning, pair.rootPc, [0, spec.semitones], 5, spec.semitones === 3 ? 2 : 1);
       if (seq.length < 2) return;
       const [rS, rF] = seq[0];
       const [tS, tF] = seq[1];
-      const rName = nm(rootPc, ctx.acc);
-      const tName = nm((rootPc + spec.semitones) % 12, ctx.acc);
+      const rName = nm(pair.rootPc, ctx.acc);
+      const tName = nm((pair.rootPc + spec.semitones) % 12, ctx.acc);
       const itemTitle = `${rName} ${spec.label}`;
       const shapeHint = describeIntervalMove(rS, rF, tS, tF);
-      const phaseKind: StepKind = idx < 2 ? 'intro' : idx < 4 ? 'mix' : 'final';
-      const seg = idx < 2 ? `ii${idx}` : idx < 4 ? `im${idx}` : 'final';
 
       steps.push({
-        ...mk(ctx, rS, rF, seg, phaseKind, undefined, `${itemTitle}: Root (1/2)`),
+        ...mk(ctx, rS, rF, pair.seg, pair.kind, undefined, `${itemTitle}: Root (${rName})`),
         itemTitle,
         degree: 'Root',
         patternIdx: 0,
         patternLen: 2,
-        strictOctave: true,
+        strictOctave: false,
+        anyString: true,
       });
       steps.push({
         ...mk(
           ctx,
           tS,
           tF,
-          seg,
-          phaseKind,
+          pair.seg,
+          pair.kind,
           undefined,
-          idx < 2 ? `${spec.label} of ${rName} (${tName})` : `${itemTitle}: ${spec.label} (2/2)`,
+          pair.kind === 'intro' ? `${spec.label} of ${rName} (${tName})` : `${itemTitle}: ${spec.label} (2/2)`,
         ),
         itemTitle,
         degree: spec.label,
         patternIdx: 1,
         patternLen: 2,
-        strictOctave: true,
-        shapeHint,
+        strictOctave: false,
+        anyString: true,
+        ...(pair.kind !== 'final' ? { shapeHint } : {}),
       });
     });
     return steps;
@@ -920,51 +982,71 @@ export function makeLearnLevels(numStrings = 4): Level[] {
       kind: 'primer',
       stage: 'Stage 4 · Essential Intervals',
       requires: 'learn-all',
-      title: 'Intervals pattern guide',
-      desc: 'Full Major & Minor scale shapes, Root/3rd/5th/7th roles & ear cues',
+      title: 'Major & Minor pattern guide',
+      desc: 'See the full Major & Minor box shapes before playing',
     }),
     L({
-      id: 'learn-int-5th',
+      id: 'learn-maj-pattern',
       kind: 'lesson',
       stage: 'Stage 4 · Essential Intervals',
       requires: 'learn-all',
-      title: 'Fifths & power shapes',
-      desc: 'Root to 5th box movement across strings',
-      plan: intervalLessonPlan([{ semitones: 7, label: 'Fifth' }], [0, 5, 7, 9, 2, 4, 10, 0]),
-      passRate: LESSON_PASS,
+      title: 'Major arpeggio (G & C · any string)',
+      desc: 'Play Root → 3rd → 5th → Octave in order on G Major then C Major — any string',
+      plan: chordPatternLearnPlan('Major', [0, 4, 7, 12], ['Root', 'Major 3rd', '5th', 'Octave'], [7, 0], 1),
+      passRate: 0.75,
     }),
     L({
       id: 'learn-int-maj3',
       kind: 'lesson',
       stage: 'Stage 4 · Essential Intervals',
       requires: 'learn-all',
-      title: 'Major 3rds (bright sound)',
-      desc: 'Shape of a major 3rd from common roots',
-      plan: intervalLessonPlan([{ semitones: 4, label: 'Major 3rd' }], [9, 0, 5, 7, 2, 4, 10, 0]),
-      passRate: LESSON_PASS,
+      title: 'Major 3rd (any string)',
+      desc: 'Find the bright Major 3rd above G & C on any string',
+      plan: intervalLessonPlan([{ semitones: 4, label: 'Major 3rd' }], [7, 0]),
+      passRate: 0.75,
+    }),
+    L({
+      id: 'learn-int-5th',
+      kind: 'lesson',
+      stage: 'Stage 4 · Essential Intervals',
+      requires: 'learn-all',
+      title: 'Perfect 5th (any string)',
+      desc: 'Find the solid 5th above G & C on any string',
+      plan: intervalLessonPlan([{ semitones: 7, label: 'Fifth' }], [7, 0]),
+      passRate: 0.75,
+    }),
+    L({
+      id: 'learn-min-pattern',
+      kind: 'lesson',
+      stage: 'Stage 4 · Essential Intervals',
+      requires: 'learn-all',
+      title: 'Minor arpeggio (A & D · any string)',
+      desc: 'Play Root → ♭3rd → 5th → Octave in order on A Minor then D Minor — any string',
+      plan: chordPatternLearnPlan('Minor', [0, 3, 7, 12], ['Root', 'Minor 3rd', '5th', 'Octave'], [9, 2], 2),
+      passRate: 0.75,
     }),
     L({
       id: 'learn-int-min3',
       kind: 'lesson',
       stage: 'Stage 4 · Essential Intervals',
       requires: 'learn-all',
-      title: 'Minor 3rds (moody sound)',
-      desc: 'Shape of a ♭3rd interval from common roots',
-      plan: intervalLessonPlan([{ semitones: 3, label: 'Minor 3rd' }], [9, 2, 4, 7, 0, 5, 11, 9]),
-      passRate: LESSON_PASS,
+      title: 'Minor 3rd (any string)',
+      desc: 'Find the moody ♭3rd above A & D on any string',
+      plan: intervalLessonPlan([{ semitones: 3, label: 'Minor 3rd' }], [9, 2]),
+      passRate: 0.75,
     }),
     L({
       id: 'learn-int-7th',
       kind: 'lesson',
       stage: 'Stage 4 · Essential Intervals',
       requires: 'learn-all',
-      title: 'Flat 7ths & Major 7ths',
-      desc: 'Essential guide tones for blues, funk & jazz',
+      title: '7ths: ♭7 & Maj 7 (any string)',
+      desc: 'Find ♭7th & Maj 7th above G & A on any string',
       plan: intervalLessonPlan(
         [{ semitones: 10, label: '♭7th' }, { semitones: 11, label: 'Maj 7th' }],
-        [9, 0, 2, 5, 4, 7, 9, 0],
+        [7, 9],
       ),
-      passRate: LESSON_PASS,
+      passRate: 0.75,
     }),
 
     // Stage 5 · Core Scales (unlocked once 3rds Trial passes)

@@ -6,6 +6,9 @@ export interface SpokenCueOptions {
   isIntro?: boolean;
   isLesson?: boolean;
   focusStringLabel?: string;
+  itemTitle?: string;
+  anyString?: boolean;
+  flowInPattern?: boolean;
   patternIdx?: number;
   patternLen?: number;
   degree?: string;
@@ -52,6 +55,15 @@ export function spellString(label: string): string {
   return spellNote(trimmed);
 }
 
+/**
+ * Format a "<string> string" phrase for clear English TTS:
+ * prefixes "the" before A / A# / Ab so TTS pronounces the letter "A" (/eɪ/), never "uh string".
+ */
+export function spellStringPhrase(label: string): string {
+  const str = spellString(label);
+  return /^A(?:\b|$)/.test(str) ? `the ${str} string` : `${str} string`;
+}
+
 function expandDegreeForSpeech(deg: string): string {
   return deg
     .trim()
@@ -78,6 +90,24 @@ function expandPromptForSpeech(prompt: string): string {
   return out.replace(/\s+/g, ' ').trim();
 }
 
+function formatPatternSpeechTarget(itemTitle: string, degree?: string): string {
+  const title = itemTitle.trim();
+  const deg = degree?.trim() ?? '';
+  let base: string;
+  if (!deg || title.toLowerCase().endsWith(deg.toLowerCase())) {
+    base = title;
+  } else if (title.toLowerCase().endsWith('major') && deg.toLowerCase() === 'major 3rd') {
+    base = `${title}, 3rd`;
+  } else if (title.toLowerCase().endsWith('minor') && deg.toLowerCase() === 'minor 3rd') {
+    base = `${title}, 3rd`;
+  } else {
+    const expanded = expandDegreeForSpeech(deg);
+    const formattedDeg = /^(root|octave)$/i.test(expanded) ? expanded.toLowerCase() : expanded;
+    base = `${title}, ${formattedDeg}`;
+  }
+  return expandPromptForSpeech(base);
+}
+
 /** Format the short spoken cue for a drill step without spoiling hidden frets or theory answers. */
 export function formatSpokenCue(opts: SpokenCueOptions): string {
   const {
@@ -88,12 +118,33 @@ export function formatSpokenCue(opts: SpokenCueOptions): string {
     isIntro,
     isLesson,
     focusStringLabel,
+    itemTitle,
+    anyString,
+    flowInPattern,
     patternIdx,
     patternLen,
     degree,
     singleStringLesson,
     announceString,
   } = opts;
+
+  if (patternLen && patternLen > 1 && itemTitle?.trim()) {
+    if (flowInPattern) {
+      if ((patternIdx ?? 0) === 0) {
+        const cleanTitle = expandPromptForSpeech(itemTitle.trim());
+        return isIntro ? `${cleanTitle}, root, 3rd, 5th, octave` : cleanTitle;
+      }
+      return '';
+    }
+    const spokenTarget = formatPatternSpeechTarget(itemTitle, degree);
+    if (anyString) {
+      return isIntro ? `${spokenTarget}, ${spellNoteForSpeech(answer)}` : spokenTarget;
+    }
+    if (isIntro && fret !== undefined && stringLabel) {
+      return `${spokenTarget}, ${spellStringPhrase(stringLabel)}, ${fret === 0 ? 'open' : `fret ${fret}`}`;
+    }
+    return spokenTarget;
+  }
 
   if (!isIntro && patternLen && patternLen > 1 && (patternIdx ?? 0) > 0) {
     if (degree?.trim()) return expandDegreeForSpeech(degree);
@@ -103,26 +154,27 @@ export function formatSpokenCue(opts: SpokenCueOptions): string {
   if ((!isLesson || (patternLen ?? 0) > 1) && !isIntro && prompt && prompt.trim() !== answer.trim()) {
     const base = expandPromptForSpeech(prompt);
     const str = patternLen && patternLen > 1 ? undefined : (stringLabel ?? focusStringLabel);
-    return str ? `${base}, ${spellString(str)} string` : base;
+    return str ? `${base}, ${spellStringPhrase(str)}` : base;
   }
 
   const note = spellNoteForSpeech(answer);
   if (fret !== undefined && stringLabel) {
     const str = spellString(stringLabel);
+    const strPhrase = spellStringPhrase(stringLabel);
     const isLowHigh = /^(LOW|HIGH)\s+/i.test(stringLabel);
     if (singleStringLesson && !isIntro && !announceString) {
       if (fret === 0) return isLowHigh ? `${note}, ${str}, open` : `${note}, open`;
       if (fret === 12) return isLowHigh ? `${note}, ${str}, fret 12` : `${note}, fret 12`;
       return note;
     }
-    if (fret === 0) return `${str} string, open`;
-    if (fret === 12) return `${str} string, fret 12`;
-    if (isIntro) return `${str} string, ${note}, fret ${fret}`;
-    return `${str} string, ${note}`;
+    if (fret === 0) return `${strPhrase}, open`;
+    if (fret === 12) return `${strPhrase}, fret 12`;
+    if (isIntro) return `${strPhrase}, ${note}, fret ${fret}`;
+    return `${strPhrase}, ${note}`;
   }
 
   if (focusStringLabel) {
-    return `${spellString(focusStringLabel)} string, ${note}`;
+    return `${spellStringPhrase(focusStringLabel)}, ${note}`;
   }
   return note.startsWith('Note ') ? note : `Note ${note}`;
 }
@@ -366,8 +418,12 @@ export function speakCue(text: string, opts?: { rate?: number; maxMs?: number; v
   return new Promise<void>((resolve) => {
     let settled = false;
     const rate = opts?.rate ?? 0.96;
-    const maxMs = opts?.maxMs ?? estimateSpeechMaxMs(text, rate);
-    const utt = new SpeechSynthesisUtterance(text);
+    const spokenText = text.replace(
+      /(^|,\s*|\.\s+|\bon\s+)A(\s+(?:sharp|flat)\s+|\s+)string\b/g,
+      '$1the A$2string',
+    );
+    const maxMs = opts?.maxMs ?? estimateSpeechMaxMs(spokenText, rate);
+    const utt = new SpeechSynthesisUtterance(spokenText);
 
     const finish = () => {
       if (settled) return;

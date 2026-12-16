@@ -88,13 +88,16 @@ interface SettingsState {
   placement: PlacementPlan | null;
   /** First-launch placement prompt dismissed per `${userId}::${tuningId}` */
   placementDismissed: Record<string, boolean>;
+  /** Tracks which lessons have completed their visual+verbal coaching intro per `${userId}::${levelId}` */
+  coachedLevels: Record<string, boolean>;
   /** Incremented after topbar/profile mutations so active STATS listeners reload cleanly. */
   statsVersion: number;
-  set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress' | 'applyPlacement' | 'dismissPlacement' | 'statsVersion' | 'bumpStatsVersion'>>) => void;
+  set: (p: Partial<Omit<SettingsState, 'set' | 'recordLevel' | 'createUser' | 'switchUser' | 'deleteUser' | 'resetActiveProgress' | 'applyPlacement' | 'dismissPlacement' | 'markLessonCoached' | 'statsVersion' | 'bumpStatsVersion'>>) => void;
   bumpStatsVersion: () => void;
   recordLevel: (id: string, passRate: number, threshold?: number) => void;
   applyPlacement: (plan: PlacementPlan) => void;
   dismissPlacement: () => void;
+  markLessonCoached: (levelId: string) => void;
   createUser: (name: string) => UserProfile | null;
   switchUser: (id: string) => void;
   deleteUser: (id: string) => string;
@@ -145,6 +148,7 @@ export const useSettings = create<SettingsState>()(
       tuningPlacement: {},
       placement: null,
       placementDismissed: {},
+      coachedLevels: {},
       statsVersion: 0,
       bumpStatsVersion: () => set((s) => ({ statsVersion: s.statsVersion + 1 })),
       set: (p) => {
@@ -214,6 +218,13 @@ export const useSettings = create<SettingsState>()(
         const key = tpKey(s.activeUserId, s.tuningId);
         set({
           placementDismissed: { ...s.placementDismissed, [key]: true },
+        });
+      },
+      markLessonCoached: (levelId: string) => {
+        const s = get();
+        const key = `${s.activeUserId}::${levelId}`;
+        set({
+          coachedLevels: { ...s.coachedLevels, [key]: true },
         });
       },
       createUser: (rawName: string) => {
@@ -336,6 +347,10 @@ export const useSettings = create<SettingsState>()(
         for (const k of Object.keys(nextDismissed)) {
           if (k.startsWith(`${s.activeUserId}::`)) delete nextDismissed[k];
         }
+        const nextCoached = { ...s.coachedLevels };
+        for (const k of Object.keys(nextCoached)) {
+          if (k.startsWith(`${s.activeUserId}::`)) delete nextCoached[k];
+        }
         set({
           progress: {},
           userProgress: { ...s.userProgress, [s.activeUserId]: {} },
@@ -343,6 +358,7 @@ export const useSettings = create<SettingsState>()(
           placement: null,
           tuningPlacement: nextPl,
           placementDismissed: nextDismissed,
+          coachedLevels: nextCoached,
           selectedLevelId: '',
         });
       },

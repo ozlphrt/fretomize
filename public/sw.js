@@ -1,5 +1,5 @@
 // Cache-first service worker for the app shell (works offline after first load).
-const CACHE = 'fretomize-v2';
+const CACHE = 'fretomize-v3';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './manifest.webmanifest', './icon.svg'])));

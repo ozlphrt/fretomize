@@ -46,6 +46,11 @@ describe('formatSpokenCue', () => {
     expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 0, isLesson: true })).toBe('high E string, open');
     expect(formatSpokenCue({ answer: 'G', stringLabel: 'G', fret: 12, isLesson: true })).toBe('G string, fret 12');
     expect(formatSpokenCue({ answer: 'E', stringLabel: 'HIGH e', fret: 12, isLesson: true })).toBe('high E string, fret 12');
+    expect(formatSpokenCue({ answer: 'C', stringLabel: 'A', fret: 3, isLesson: true })).toBe('the A string, C');
+    expect(formatSpokenCue({ answer: 'A', stringLabel: 'A', fret: 0, isLesson: true })).toBe('the A string, open');
+    expect(formatSpokenCue({ answer: 'A', stringLabel: 'A', fret: 12, isLesson: true })).toBe('the A string, fret 12');
+    expect(formatSpokenCue({ answer: 'C', stringLabel: 'A', fret: 3, isIntro: true, isLesson: true })).toBe('the A string, C, fret 3');
+    expect(formatSpokenCue({ answer: 'C', stringLabel: 'Ab', fret: 4, isLesson: true })).toBe('the A flat string, C');
   });
 
   it('includes fret number only during intro steps and omits it during recall', () => {
@@ -82,6 +87,7 @@ describe('formatSpokenCue', () => {
     expect(formatSpokenCue({ answer: 'F#' })).toBe('Note F sharp');
     expect(formatSpokenCue({ answer: 'A' })).toBe('Note A');
     expect(formatSpokenCue({ answer: 'C#', focusStringLabel: 'G' })).toBe('G string, C sharp');
+    expect(formatSpokenCue({ answer: 'C#', focusStringLabel: 'A' })).toBe('the A string, C sharp');
   });
 
   it('speaks theory prompts without spoiling the answer or fret', () => {
@@ -147,6 +153,140 @@ describe('formatSpokenCue', () => {
         isLesson: false,
       }),
     ).toBe('flat 7th');
+
+    // Pattern cues with itemTitle keep chord + degree context on every step
+    expect(
+      formatSpokenCue({
+        answer: 'G',
+        itemTitle: 'G Major',
+        degree: 'Root',
+        patternIdx: 0,
+        patternLen: 4,
+        stringLabel: 'E',
+        fret: 3,
+        isIntro: true,
+        isLesson: true,
+      }),
+    ).toBe('G Major, root, E string, fret 3');
+    expect(
+      formatSpokenCue({
+        answer: 'B',
+        itemTitle: 'G Major',
+        degree: 'Major 3rd',
+        patternIdx: 1,
+        patternLen: 4,
+        isLesson: true,
+      }),
+    ).toBe('G Major, 3rd');
+    expect(
+      formatSpokenCue({
+        answer: 'D',
+        itemTitle: 'G Major',
+        degree: '5th',
+        patternIdx: 2,
+        patternLen: 4,
+        isLesson: true,
+      }),
+    ).toBe('G Major, 5th');
+    expect(
+      formatSpokenCue({
+        answer: 'G',
+        itemTitle: 'G Major',
+        degree: 'Octave',
+        patternIdx: 3,
+        patternLen: 4,
+        isLesson: true,
+      }),
+    ).toBe('G Major, octave');
+    expect(
+      formatSpokenCue({
+        answer: 'C',
+        itemTitle: 'A Minor',
+        degree: 'Minor 3rd',
+        patternIdx: 1,
+        patternLen: 4,
+        isLesson: true,
+      }),
+    ).toBe('Note A Minor, 3rd');
+    expect(
+      formatSpokenCue({
+        answer: 'E',
+        itemTitle: 'A Fifth',
+        degree: 'Fifth',
+        patternIdx: 1,
+        patternLen: 2,
+        isLesson: true,
+      }),
+    ).toBe('Note A Fifth');
+
+    // Continuous 4-note arpeggio flow speaks chord on step 0 and stays quiet mid-run
+    expect(
+      formatSpokenCue({
+        answer: 'G',
+        itemTitle: 'G Major',
+        degree: 'Root',
+        patternIdx: 0,
+        patternLen: 4,
+        isIntro: true,
+        isLesson: true,
+        anyString: true,
+        flowInPattern: true,
+      }),
+    ).toBe('G Major, root, 3rd, 5th, octave');
+    expect(
+      formatSpokenCue({
+        answer: 'D',
+        itemTitle: 'A Minor',
+        degree: 'Root',
+        patternIdx: 0,
+        patternLen: 4,
+        isIntro: false,
+        isLesson: true,
+        anyString: true,
+        flowInPattern: true,
+      }),
+    ).toBe('Note A Minor');
+    expect(
+      formatSpokenCue({
+        answer: 'C',
+        itemTitle: 'A Minor',
+        degree: 'Minor 3rd',
+        patternIdx: 1,
+        patternLen: 4,
+        isIntro: true,
+        isLesson: true,
+        anyString: true,
+        flowInPattern: true,
+      }),
+    ).toBe('');
+
+    // Any-string 2-note interval cues omit forced string/fret
+    expect(
+      formatSpokenCue({
+        answer: 'B',
+        itemTitle: 'G Major 3rd',
+        degree: 'Major 3rd',
+        patternIdx: 1,
+        patternLen: 2,
+        stringLabel: 'A',
+        fret: 2,
+        isIntro: true,
+        isLesson: true,
+        anyString: true,
+      }),
+    ).toBe('G Major 3rd, B');
+    expect(
+      formatSpokenCue({
+        answer: 'B',
+        itemTitle: 'G Major 3rd',
+        degree: 'Major 3rd',
+        patternIdx: 1,
+        patternLen: 2,
+        isIntro: false,
+        isLesson: true,
+        anyString: true,
+      }),
+    ).toBe('G Major 3rd');
   });
 });
 

@@ -236,11 +236,19 @@ describe('lesson & trial plans', () => {
     }
   });
 
-  it('starts Stage 4 with primer-intervals requiring learn-all and transitions into learn-int-5th', () => {
+  it('orders Stage 4 as full Major pattern -> Major intervals -> full Minor pattern -> Minor/7th intervals', () => {
     const stage4Lessons = LEVELS.filter(
       (l) => l.group === 'lessons' && l.stage === 'Stage 4 · Essential Intervals',
     );
-    expect(stage4Lessons[0]?.id).toBe('primer-intervals');
+    expect(stage4Lessons.map((l) => l.id)).toEqual([
+      'primer-intervals',
+      'learn-maj-pattern',
+      'learn-int-maj3',
+      'learn-int-5th',
+      'learn-min-pattern',
+      'learn-int-min3',
+      'learn-int-7th',
+    ]);
     expect(stage4Lessons[0]?.kind).toBe('primer');
     expect(stage4Lessons[0]?.requires).toBe('learn-all');
 
@@ -251,10 +259,64 @@ describe('lesson & trial plans', () => {
     expect(unlockedRec?.level.id).toBe('primer-intervals');
 
     const afterPrimerRec = resolveNextLevel(stage4Lessons[0], LEVELS, prog, false);
-    expect(afterPrimerRec?.level.id).toBe('learn-int-5th');
+    expect(afterPrimerRec?.level.id).toBe('learn-maj-pattern');
   });
 
-  it('builds 3-phase 16-step Root -> Interval plans with shapeHint and exact semitones', () => {
+  it('builds 24-step any-string ascending 4-note chord arpeggio lessons (2 chords x 3 runs) across all 8 tunings', () => {
+    const chordSpecs = [
+      { id: 'learn-maj-pattern', expectedOffsets: [0, 4, 7, 12] },
+      { id: 'learn-min-pattern', expectedOffsets: [0, 3, 7, 12] },
+    ] as const;
+
+    for (const t of TUNINGS) {
+      const levels = getLevels(t.strings.length);
+      const tCtx: PlanCtx = { tuning: t, cells: {}, acc: 'sharp', now: Date.now() };
+      for (const { id, expectedOffsets } of chordSpecs) {
+        const lv = levels.find((l) => l.id === id)!;
+        expect(lv, `${id} missing for ${t.id}`).toBeDefined();
+        const steps = lv.plan!(tCtx);
+        expect(steps).toHaveLength(24);
+
+        const expectedKinds: ('intro' | 'mix' | 'final')[] = [
+          'intro',
+          'mix',
+          'final',
+          'intro',
+          'mix',
+          'final',
+        ];
+        for (let run = 0; run < 6; run++) {
+          const expectedKind = expectedKinds[run];
+          const rootStep = steps[run * 4];
+          for (let deg = 0; deg < 4; deg++) {
+            const st = steps[run * 4 + deg];
+            expect(st.kind).toBe(expectedKind);
+            expect(st.patternIdx).toBe(deg);
+            expect(st.patternLen).toBe(4);
+            expect(st.strictOctave).toBe(false);
+            expect(st.anyString).toBe(true);
+            expect(st.flowInPattern).toBe(true);
+            expect(st.octaveAboveRoot).toBe(deg === 3);
+            expect(st.itemTitle).toBe(rootStep.itemTitle);
+            expect(st.position.fret).toBeGreaterThanOrEqual(0);
+            expect(st.position.fret).toBeLessThanOrEqual(12);
+            expect(st.midi - rootStep.midi).toBe(expectedOffsets[deg]);
+            if (deg > 0 && expectedKind !== 'final') {
+              expect(st.shapeHint?.trim().length).toBeGreaterThan(0);
+            }
+          }
+        }
+        // First 3 runs stay on Chord 1, next 3 runs switch to Chord 2
+        expect(steps[0].itemTitle).toBe(steps[4].itemTitle);
+        expect(steps[4].itemTitle).toBe(steps[8].itemTitle);
+        expect(steps[12].itemTitle).toBe(steps[16].itemTitle);
+        expect(steps[16].itemTitle).toBe(steps[20].itemTitle);
+        expect(steps[0].itemTitle).not.toBe(steps[12].itemTitle);
+      }
+    }
+  });
+
+  it('builds 12-step any-string Root -> Interval lessons staying on each root across intro -> mix before final', () => {
     const specs = [
       { id: 'learn-int-5th', expectedDeltas: [7] },
       { id: 'learn-int-maj3', expectedDeltas: [4] },
@@ -269,13 +331,21 @@ describe('lesson & trial plans', () => {
         const lv = levels.find((l) => l.id === id)!;
         expect(lv, `${id} missing for ${t.id}`).toBeDefined();
         const steps = lv.plan!(tCtx);
-        expect(steps).toHaveLength(16);
+        expect(steps).toHaveLength(12);
 
+        const expectedKinds: ('intro' | 'mix' | 'final')[] = [
+          'intro',
+          'mix',
+          'intro',
+          'mix',
+          'final',
+          'final',
+        ];
         const seenDeltas = new Set<number>();
-        for (let pair = 0; pair < 8; pair++) {
+        for (let pair = 0; pair < 6; pair++) {
           const r = steps[pair * 2];
           const target = steps[pair * 2 + 1];
-          const expectedKind = pair < 2 ? 'intro' : pair < 4 ? 'mix' : 'final';
+          const expectedKind = expectedKinds[pair];
 
           expect(r.kind).toBe(expectedKind);
           expect(target.kind).toBe(expectedKind);
@@ -283,8 +353,10 @@ describe('lesson & trial plans', () => {
           expect(target.patternIdx).toBe(1);
           expect(r.patternLen).toBe(2);
           expect(target.patternLen).toBe(2);
-          expect(r.strictOctave).toBe(true);
-          expect(target.strictOctave).toBe(true);
+          expect(r.strictOctave).toBe(false);
+          expect(target.strictOctave).toBe(false);
+          expect(r.anyString).toBe(true);
+          expect(target.anyString).toBe(true);
           expect(r.position.fret).toBeGreaterThanOrEqual(0);
           expect(r.position.fret).toBeLessThanOrEqual(12);
           expect(target.position.fret).toBeGreaterThanOrEqual(0);

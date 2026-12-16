@@ -75,6 +75,10 @@ describe('sfx sound pack', () => {
       playLevelComplete(true, 'drums');
       await new Promise((r) => setTimeout(r, 15));
       expect(startedOscs - beforeDrums).toBeGreaterThanOrEqual(8);
+      const beforeBass = startedOscs;
+      playReferenceNote(43, { duration: 1.3 });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(startedOscs - beforeBass).toBe(4);
     } finally {
       Object.defineProperty(globalThis, 'window', { value: prevWin, configurable: true });
     }

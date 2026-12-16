@@ -1,3 +1,9 @@
+import {
+  hasAllBassSamplesReady,
+  hasBassSampleReady,
+  playBassSample,
+  preloadBassSamples,
+} from './bassSamples';
 import { hasDrumSamplesReady, playDrumSample, preloadDrumKit, type DrumPiece } from './drumSamples';
 
 export type SoundKit = 'studio' | 'guitar' | 'wood' | 'bass' | 'synth' | 'drums';
@@ -18,6 +24,20 @@ let busCtx: AudioContext | null = null;
 let dryBus: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let cymbalNoiseBuf: AudioBuffer | null = null;
+let bassDriveCurve: Float32Array<ArrayBuffer> | null = null;
+
+function getBassDriveCurve(): Float32Array<ArrayBuffer> {
+  if (bassDriveCurve) return bassDriveCurve;
+  const n = 256;
+  const curve = new Float32Array(new ArrayBuffer(n * Float32Array.BYTES_PER_ELEMENT));
+  const norm = Math.tanh(2.1);
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
+    curve[i] = Math.tanh(2.1 * x) / norm;
+  }
+  bassDriveCurve = curve;
+  return curve;
+}
 
 function getAudio(): { ctx: AudioContext; bus: GainNode } | null {
   if (typeof window === 'undefined') return null;
@@ -277,36 +297,103 @@ function playVoice(
   }
 
   if (kit === 'bass') {
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const g1 = ctx.createGain();
-    const g2 = ctx.createGain();
+    const sub = ctx.createOscillator();
+    const body = ctx.createOscillator();
+    const harm2 = ctx.createOscillator();
+    const growl = ctx.createOscillator();
+    const gSub = ctx.createGain();
+    const gBody = ctx.createGain();
+    const gHarm2 = ctx.createGain();
+    const gGrowl = ctx.createGain();
+    const preMix = ctx.createGain();
     const lpf = ctx.createBiquadFilter();
+    const lowMid = ctx.createBiquadFilter();
+    const presence = ctx.createBiquadFilter();
     const env = ctx.createGain();
 
-    osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, when);
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(freq * 2, when);
-    g1.gain.value = 0.85;
-    g2.gain.value = 0.24;
+    const bloomEnd = when + 0.022;
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq * 1.012, when);
+    sub.frequency.exponentialRampToValueAtTime(freq, bloomEnd);
+
+    body.type = 'sawtooth';
+    body.frequency.setValueAtTime(freq * 1.012, when);
+    body.frequency.exponentialRampToValueAtTime(freq, bloomEnd);
+
+    harm2.type = 'triangle';
+    harm2.frequency.setValueAtTime(freq * 2 * 1.012, when);
+    harm2.frequency.exponentialRampToValueAtTime(freq * 2, bloomEnd);
+    harm2.detune.value = 2;
+
+    growl.type = 'sawtooth';
+    growl.frequency.setValueAtTime(freq * 1.012, when);
+    growl.frequency.exponentialRampToValueAtTime(freq, bloomEnd);
+    growl.detune.value = -2.5;
+
+    gSub.gain.value = 0.48;
+    gBody.gain.value = 0.42;
+    gHarm2.gain.value = 0.36;
+    gGrowl.gain.value = 0.18;
+    preMix.gain.value = 1;
 
     lpf.type = 'lowpass';
-    lpf.frequency.setValueAtTime(Math.min(3600, freq * 4.2), when);
-    lpf.frequency.exponentialRampToValueAtTime(Math.max(140, freq * 1.3), when + Math.min(0.24, dur * 0.8));
+    lpf.Q.value = 1.6;
+    lpf.frequency.setValueAtTime(Math.max(1500, Math.min(3400, freq * 14)), when);
+    lpf.frequency.exponentialRampToValueAtTime(
+      Math.max(580, Math.min(1350, freq * 5.8)),
+      when + Math.min(0.11, dur * 0.25),
+    );
+    lpf.frequency.exponentialRampToValueAtTime(
+      Math.max(360, Math.min(820, freq * 3.4)),
+      when + Math.max(0.14, dur * 0.88),
+    );
 
+    lowMid.type = 'peaking';
+    lowMid.frequency.value = 210;
+    lowMid.Q.value = 1.0;
+    lowMid.gain.value = 4.0;
+
+    presence.type = 'peaking';
+    presence.frequency.value = 820;
+    presence.Q.value = 1.2;
+    presence.gain.value = 3.0;
+
+    const decayAt = when + Math.min(0.11, dur * 0.22);
+    const sustainAt = Math.max(decayAt + 0.03, when + dur * 0.65);
     env.gain.setValueAtTime(0.0001, when);
-    env.gain.linearRampToValueAtTime(peak, when + 0.006);
+    env.gain.linearRampToValueAtTime(peak, when + 0.007);
+    env.gain.linearRampToValueAtTime(peak * 0.78, decayAt);
+    env.gain.linearRampToValueAtTime(peak * 0.52, sustainAt);
     env.gain.exponentialRampToValueAtTime(0.0001, when + dur);
 
-    addTransient(ctx, lpf, when, 950, 0.008, peak * 0.12);
-    osc1.connect(g1).connect(lpf);
-    osc2.connect(g2).connect(lpf);
-    lpf.connect(env).connect(bus);
-    osc1.start(when);
-    osc2.start(when);
-    osc1.stop(when + dur + 0.03);
-    osc2.stop(when + dur + 0.03);
+    addTransient(ctx, preMix, when, 520, 0.014, peak * 0.22);
+    addTransient(ctx, preMix, when, 1950, 0.007, peak * 0.14);
+
+    sub.connect(gSub).connect(preMix);
+    body.connect(gBody).connect(preMix);
+    harm2.connect(gHarm2).connect(preMix);
+    growl.connect(gGrowl).connect(preMix);
+
+    if (typeof ctx.createWaveShaper === 'function') {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = getBassDriveCurve();
+      shaper.oversample = '2x';
+      preMix.connect(shaper).connect(lpf);
+    } else {
+      preMix.connect(lpf);
+    }
+
+    lpf.connect(lowMid).connect(presence).connect(env).connect(bus);
+
+    const stopAt = when + dur + 0.04;
+    sub.start(when);
+    body.start(when);
+    harm2.start(when);
+    growl.start(when);
+    sub.stop(stopAt);
+    body.stop(stopAt);
+    harm2.stop(stopAt);
+    growl.stop(stopAt);
     return;
   }
 
@@ -456,16 +543,45 @@ function withAudio(fn: (ctx: AudioContext, bus: GainNode) => void, preloadDrums 
   run();
 }
 
+/** Preload and decode real fingerstyle electric bass samples in the background. */
+export function warmBassSamples(): void {
+  if (typeof fetch !== 'function') return;
+  const au = getAudio();
+  if (!au || typeof au.ctx.decodeAudioData !== 'function') return;
+  void preloadBassSamples(au.ctx);
+}
+
 /** Play a warm plucked reference bass/guitar string during mic-muted intro prep. */
 export function playReferenceNote(
   midi: number,
-  opts?: { isGuitar?: boolean; a4?: number; volume?: number },
+  opts?: { isGuitar?: boolean; a4?: number; volume?: number; duration?: number },
 ): void {
   withAudio((ctx, bus) => {
     const a4 = opts?.a4 ?? 440;
-    const vol = opts?.volume ?? 0.28;
+    const isGuitar = Boolean(opts?.isGuitar);
+    const vol = opts?.volume ?? (isGuitar ? 0.34 : 0.44);
+    const dur = opts?.duration ?? (isGuitar ? 1.05 : 1.35);
+
+    if (!isGuitar) {
+      if (hasBassSampleReady(ctx, midi)) {
+        if (playBassSample(ctx, bus, midi, ctx.currentTime + 0.01, { a4, volume: vol, duration: dur })) {
+          return;
+        }
+      } else if (typeof fetch === 'function' && typeof ctx.decodeAudioData === 'function') {
+        void preloadBassSamples(ctx, [midi]).then(() => {
+          if (ctx.state === 'closed') return;
+          if (!playBassSample(ctx, bus, midi, ctx.currentTime + 0.01, { a4, volume: vol, duration: dur })) {
+            const freq = a4 * 2 ** ((midi - 69) / 12);
+            playVoice(ctx, bus, freq, ctx.currentTime + 0.01, dur, vol, 'bass');
+          }
+        });
+        void preloadBassSamples(ctx);
+        return;
+      }
+    }
+
     const freq = a4 * 2 ** ((midi - 69) / 12);
-    playVoice(ctx, bus, freq, ctx.currentTime + 0.01, opts?.isGuitar ? 0.42 : 0.48, vol, opts?.isGuitar ? 'guitar' : 'bass');
+    playVoice(ctx, bus, freq, ctx.currentTime + 0.01, dur, vol, isGuitar ? 'guitar' : 'bass');
   });
 }
 
@@ -497,6 +613,16 @@ export function playHit(perfect: boolean, kit: SoundKit = 'studio'): void {
       return;
     }
     if (kit === 'bass') {
+      if (hasAllBassSamplesReady(ctx)) {
+        const bassMidis = perfect ? [40, 47, 52, 56] : [40, 47, 52]; // E2-B2-E3-(G#3)
+        bassMidis.forEach((m, i) =>
+          playBassSample(ctx, bus, m, t + i * 0.055, { volume: 0.32, duration: 0.42 }),
+        );
+        return;
+      }
+      if (typeof fetch === 'function' && typeof ctx.decodeAudioData === 'function') {
+        void preloadBassSamples(ctx);
+      }
       const notes = perfect ? [82.41, 123.47, 164.81, 207.65] : [82.41, 123.47, 164.81]; // E2-B2-E3-(G#3)
       notes.forEach((f, i) => playVoice(ctx, bus, f, t + i * 0.048, 0.26, 0.23, kit));
       return;

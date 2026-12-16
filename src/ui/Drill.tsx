@@ -33,10 +33,20 @@ import { SevenSeg } from './SevenSeg';
 import { TopLevelBar } from './TopLevelBar';
 import { Tuner } from './Tuner';
 import { recommendPracticeMode } from '../drill/coachAdvisor';
+import { getLessonCoaching } from '../drill/lessonCoaching';
+import {
+  createMistakeTracker,
+  mistakeKeyForStep,
+  recordMistakeOutcome,
+  resetMistakeKey,
+  type MistakeTrackerState,
+} from '../drill/mistakeTracker';
+import { LessonCoach } from './LessonCoach';
 import { LevelCompleteModal } from './LevelCompleteModal';
+import { MistakeCoachModal, type MistakeCoachTarget } from './MistakeCoachModal';
 import { PracticeGuideModal } from './PracticeGuideModal';
 
-type Phase = 'idle' | 'primer' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
+type Phase = 'idle' | 'primer' | 'coach' | 'prep' | 'listen' | 'collect' | 'result' | 'done';
 const PREP_MS = 900;
 const CONT_PREP_MS = 420;
 const COLLECT_MS = 700;
@@ -119,6 +129,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   const [showCompleteModal, setShowCompleteModal] = useState(false);
   const [advisorCells, setAdvisorCells] = useState<Record<string, Cell>>({});
   const [guideOpen, setGuideOpen] = useState(false);
+  const [mistakeCoach, setMistakeCoach] = useState<MistakeCoachTarget | null>(null);
+  const mistakeModalOpenRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -148,12 +160,14 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     frames: [] as ScoreFrame[], peak: 0, valley: 0, extra: 0, onset: new OnsetDetector(),
     steadyBuf: [] as { f: ScoreFrame; m: number }[],
     sawGapInListen: false,
+    anyString: false, octaveAboveRoot: false, lastRootMidi: null as number | null,
     beatOff: null as number | null, liveVerdict: null as 'pass' | 'fail' | null,
     cards: {} as Record<number, Card>, cells: {} as Record<string, Cell>,
     limitMs: null as number | null, hinted: false, lesson: false, singleStringLesson: false,
     relaxedTiming: false, levelRelaxed: false, levelPassed: false, rhythmStage: 'focus' as RhythmStage,
     streak: 0, missStreak: 0,
     reinforce: createReinforceTracker() as ReinforceTracker,
+    mistakes: createMistakeTracker() as MistakeTrackerState,
     seg: new Map<string, { n: number; pass: number }>(), log: [] as LogEntry[],
   });
 
@@ -182,6 +196,9 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     r.pc = s.pc;
     r.midi = s.midi;
     r.forceStrictOctave = !!s.strictOctave;
+    r.anyString = !!s.anyString;
+    r.octaveAboveRoot = !!s.octaveAboveRoot;
+    if ((s.patternIdx ?? 0) === 0) r.lastRootMidi = null;
     r.hinted = false;
     r.frames = [];
     r.steadyBuf = [];
@@ -220,16 +237,20 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       setRemaining(1);
       setPhase('listen');
     };
-    if (cfg.refToneOn && s.kind === 'intro' && s.midi !== undefined) {
+    const isFlowCont = Boolean(s.flowInPattern && (s.patternIdx ?? 0) > 0);
+    if (cfg.refToneOn && s.kind === 'intro' && s.midi !== undefined && !isFlowCont) {
       const refTuning = getTuning(cfg.tuningId);
-      playReferenceNote(s.midi, { isGuitar: refTuning.category === 'guitar', a4: cfg.a4 });
+      playReferenceNote(s.midi, { isGuitar: refTuning.category === 'guitar', a4: cfg.a4, duration: 0.72 });
     }
-    if (cfg.speakNotes && speechSupported()) {
+    if (cfg.speakNotes && speechSupported() && !isFlowCont) {
       const activeTuning = getTuning(cfg.tuningId);
       const isPatternCont = !s.first && (s.patternLen ?? 0) > 1;
       const cueText = formatSpokenCue({
         answer: s.answer,
         prompt: s.prompt,
+        itemTitle: s.itemTitle,
+        anyString: s.anyString,
+        flowInPattern: s.flowInPattern,
         stringLabel: s.position ? stringDisplayName(activeTuning, s.position.string) : undefined,
         fret: s.position?.fret,
         isIntro: s.kind === 'intro',
@@ -244,29 +265,44 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             ? stringDisplayName(activeTuning, cfg.stringFocus)
             : undefined,
       });
-      const minPrep = new Promise<void>((resolve) => {
-        window.setTimeout(resolve, isPatternCont ? 260 : 650);
-      });
-      void Promise.all([
-        minPrep,
-        speakCue(cueText, {
-          rate: isPatternCont ? 1.04 : 0.96,
-          maxMs: isPatternCont ? 1800 : undefined,
-          voiceURI: cfg.voiceURI,
-        }),
-      ]).then(() => {
-        if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
+      if (!cueText.trim()) {
         prepTimerRef.current = window.setTimeout(() => {
           prepTimerRef.current = null;
           openListenGate();
-        }, isPatternCont ? 130 : 180);
-      });
+        }, isPatternCont ? 160 : PREP_MS);
+      } else {
+        const minPrep = new Promise<void>((resolve) => {
+          window.setTimeout(resolve, isPatternCont ? 260 : 650);
+        });
+        void Promise.all([
+          minPrep,
+          speakCue(cueText, {
+            rate: isPatternCont ? 1.04 : 0.96,
+            maxMs: isPatternCont ? 1800 : undefined,
+            voiceURI: cfg.voiceURI,
+          }),
+        ]).then(() => {
+          if (prepTokenRef.current !== token || st.current.phase !== 'prep') return;
+          prepTimerRef.current = window.setTimeout(() => {
+            prepTimerRef.current = null;
+            openListenGate();
+          }, isPatternCont ? 130 : 180);
+        });
+      }
     } else {
       const isPatternCont = !s.first && (s.patternLen ?? 0) > 1;
+      const waitMs =
+        cfg.refToneOn && s.kind === 'intro' && !isFlowCont
+          ? Math.max(PREP_MS, 860)
+          : isFlowCont
+            ? 160
+            : isPatternCont
+              ? CONT_PREP_MS
+              : PREP_MS;
       prepTimerRef.current = window.setTimeout(() => {
         prepTimerRef.current = null;
         openListenGate();
-      }, isPatternCont ? CONT_PREP_MS : PREP_MS);
+      }, waitMs);
     }
   }
 
@@ -284,7 +320,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         midiRange,
         mode: activeTuning.category,
         roomGate: cfg.roomGate,
-        targetMidi: r.midi,
+        targetMidi: r.anyString ? undefined : r.midi,
       });
       const timeLeft = !r.limitMs || performance.now() - r.promptT < r.limitMs - 400;
       if (noiseCheck.reject && timeLeft) {
@@ -318,13 +354,25 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       promptT: r.promptT + cfg.latencyMs,
       timeLimitMs: r.limitMs,
       targetPc: r.pc,
-      targetMidi: r.midi,
-      strictOctave: cfg.strictOctave || r.forceStrictOctave,
+      targetMidi: r.anyString ? undefined : r.midi,
+      strictOctave: r.anyString ? false : (cfg.strictOctave || r.forceStrictOctave),
       strictness: cfg.strictness,
       a4: cfg.a4,
       midiRange,
       extraOnsets: r.extra,
     });
+    if (res.detectedMidi !== null) {
+      const roundedDet = Math.round(res.detectedMidi);
+      if ((s?.patternIdx ?? 0) === 0 && res.pass) {
+        r.lastRootMidi = roundedDet;
+      }
+      if (r.octaveAboveRoot && res.pitchClassOk && r.lastRootMidi !== null && roundedDet < r.lastRootMidi + 9) {
+        res.octaveOk = false;
+        res.pass = false;
+        res.score = Math.min(res.score, 45);
+        res.feedback.unshift('Play a higher octave above your Root');
+      }
+    }
     // If an unpitched mic bump triggered collect while listening time remains, ignore it and keep listening
     if (onsetT !== null && res.detectedMidi === null) {
       const timeLeft = !r.limitMs || performance.now() - r.promptT < r.limitMs - 400;
@@ -370,12 +418,12 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       else playMiss(cfg.soundKit);
     }
 
-    if (s?.kind === 'intro') return;
-    const clean = res.pass && !r.hinted;
     if ((s?.patternLen ?? 0) > 1) {
       const curIdx = idxRef.current;
       setPatternResults((prev) => ({ ...prev, [curIdx]: res.pass }));
     }
+    if (s?.kind === 'intro') return;
+    const clean = res.pass && !r.hinted;
     r.streak = clean ? r.streak + 1 : 0;
     r.missStreak = clean ? 0 : r.missStreak + 1;
 
@@ -410,6 +458,36 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       );
     }
 
+    if (s) {
+      const mKey = mistakeKeyForStep(s);
+      const { count, shouldOpenModal } = recordMistakeOutcome(
+        r.mistakes,
+        mKey,
+        res.pass,
+        r.hinted,
+      );
+      if (shouldOpenModal) {
+        const isPat = (s.patternLen ?? 0) > 1;
+        const modalTitle =
+          isPat && s.degree
+            ? `${s.itemTitle} · ${s.degree}`
+            : s.answer;
+        mistakeModalOpenRef.current = true;
+        clearPrepTimer();
+        setMistakeCoach({
+          key: mKey,
+          title: modalTitle,
+          noteName: s.answer,
+          pc: s.pc,
+          position: s.position,
+          anyString: s.anyString,
+          octaveAboveRoot: s.octaveAboveRoot,
+          lastRootMidi: r.lastRootMidi,
+          missCount: count,
+        });
+      }
+    }
+
     scoredRef.current = [...scoredRef.current, res];
     setScored(scoredRef.current);
     const adv = nextAdaptiveStage({
@@ -420,7 +498,10 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       history: scoredRef.current,
     });
     const stageChange = adv.stage !== r.rhythmStage ? adv.stage : null;
-    const coachLine = cfg.speakNotes && speechSupported()
+    const suppressMidFlowCoach = Boolean(
+      s?.flowInPattern && clean && (s.patternIdx ?? 0) < (s.patternLen ?? 1) - 1,
+    );
+    const coachLine = cfg.speakNotes && speechSupported() && !suppressMidFlowCoach
       ? pickCoachFeedback({ stageChange, streak: r.streak, missStreak: r.missStreak })
       : null;
 
@@ -514,6 +595,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
 
   useEffect(() => {
     return engine.subscribe((f) => {
+      if (mistakeModalOpenRef.current) return;
       const r = st.current;
       const cfg = useSettings.getState();
       if (r.phase === 'prep' || r.phase === 'result') {
@@ -592,10 +674,13 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           if (pitched.length >= 2) {
             const sorted = foldOctaveJitter(pitched.map((fr) => freqToMidi(fr.freq!, cfg.a4))).sort((a, b) => a - b);
             const med = sorted[sorted.length >> 1];
-            const exact = r.midi !== undefined && (cfg.strictOctave || r.forceStrictOctave);
-            const ok = exact
+            const exact = !r.anyString && r.midi !== undefined && (cfg.strictOctave || r.forceStrictOctave);
+            const okBase = exact
               ? Math.abs(med - r.midi!) <= 0.6 || (r.midi! <= 32 && Math.abs(med - (r.midi! + 12)) <= 0.6)
               : pitchClass(med) === r.pc && Math.abs(med - Math.round(med)) <= 0.6;
+            const ok =
+              okBase &&
+              (!r.octaveAboveRoot || r.lastRootMidi === null || Math.round(med) >= r.lastRootMidi + 9);
             const v: 'pass' | 'fail' = ok ? 'pass' : 'fail';
             if (r.liveVerdict !== v) {
               r.liveVerdict = v;
@@ -621,14 +706,17 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     setBeat((prev) => ({ n, accent, seq: (prev?.seq ?? 0) + 1 }));
   }), []);
 
-  const baseResultMs = result?.pass ? 1800 : 2800;
+  const isFlowMidHit = Boolean(
+    step?.flowInPattern && result?.pass && (step.patternIdx ?? 0) < (step.patternLen ?? 1) - 1,
+  );
+  const baseResultMs = isFlowMidHit ? 420 : (result?.pass ? 1800 : 2800);
   const resultMs = coachFinishedRef.current ? 550 : baseResultMs;
   useEffect(() => {
-    if (phase !== 'result' || !settings.autoAdvance || coachSpeaking) return;
+    if (phase !== 'result' || !settings.autoAdvance || coachSpeaking || mistakeCoach) return;
     const t = window.setTimeout(next, resultMs);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, idx, settings.autoAdvance, coachSpeaking, resultMs]);
+  }, [phase, idx, settings.autoAdvance, coachSpeaking, resultMs, mistakeCoach]);
 
   const prevUserRef = useRef(settings.activeUserId);
   const prevTuningRef = useRef(settings.tuningId);
@@ -657,7 +745,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   }
 
   /** Start (or seamlessly resume if a saved snapshot matches this level & tuning, unless forceFresh is true). */
-  async function start(lv: Level, forceFresh = false) {
+  async function start(lv: Level, forceFresh = false, skipCoach = false) {
     if (startingRef.current) return;
     startingRef.current = true;
     setShowCompleteModal(false);
@@ -668,6 +756,23 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       if (lv.kind === 'primer') {
         setLevel(lv);
         setPhase('primer');
+        return;
+      }
+      const coachDeck = getLessonCoaching(lv.id);
+      const liveCfg = useSettings.getState();
+      const hasSeenCoach = !!liveCfg.coachedLevels[`${liveCfg.activeUserId}::${lv.id}`];
+      const existingSnap = !forceFresh ? loadSession<FlatStep>() : null;
+      const hasSnap = Boolean(
+        existingSnap &&
+          existingSnap.levelId === lv.id &&
+          existingSnap.tuningId === tuning.id &&
+          existingSnap.idx >= 0 &&
+          existingSnap.idx < existingSnap.steps.length,
+      );
+      if (coachDeck && !skipCoach && !hasSeenCoach && !hasSnap) {
+        setLevel(lv);
+        st.current.phase = 'coach';
+        setPhase('coach');
         return;
       }
       try {
@@ -696,7 +801,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       const r = st.current;
       r.cards = await loadCards();
       r.cells = await loadCells(tuning.id);
-      const attempts = lv.plan ? await loadAttempts(tuning.id) : [];
+      const attempts = await loadAttempts(tuning.id);
       r.lesson = !!lv.plan;
       r.levelRelaxed = !!lv.relaxedTiming;
       r.levelPassed = passed;
@@ -705,6 +810,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       r.streak = 0;
       r.missStreak = 0;
       r.reinforce = createReinforceTracker();
+      r.mistakes = createMistakeTracker(attempts);
       r.onset.reset();
 
       // Auto-resume if there's an unfinished snapshot for this exact level
@@ -926,7 +1032,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   spaceActionRef.current = () => {};
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (rackOpen || showCompleteModal) return;
+      if (rackOpen || showCompleteModal || guideOpen || mistakeCoach || phase === 'coach') return;
       if (e.code !== 'Space' && e.key !== ' ') return;
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
@@ -938,9 +1044,10 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [rackOpen, showCompleteModal]);
+  }, [rackOpen, showCompleteModal, guideOpen, mistakeCoach, phase]);
 
   const activeLevel = (phase === 'idle' ? selected : level) ?? selected;
+  const activeCoachDeck = activeLevel ? getLessonCoaching(activeLevel.id) : null;
 
   if (phase === 'primer') {
     return (
@@ -953,6 +1060,24 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           st.current.phase = 'done';
           setPhase('done');
           setShowCompleteModal(true);
+        }}
+      />
+    );
+  }
+
+  if (phase === 'coach' && activeCoachDeck) {
+    return (
+      <LessonCoach
+        deck={activeCoachDeck}
+        onStartDrill={() => {
+          settings.markLessonCoached(activeCoachDeck.levelId);
+          st.current.phase = 'idle';
+          setPhase('idle');
+          if (activeLevel) void start(activeLevel, false, true);
+        }}
+        onExit={() => {
+          st.current.phase = 'idle';
+          setPhase('idle');
         }}
       />
     );
@@ -974,7 +1099,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   function handleReplayLevel() {
     clearSession();
     setShowCompleteModal(false);
-    if (activeLevel) void start(activeLevel, true);
+    if (activeLevel) void start(activeLevel, true, true);
   }
   const selOpen = activeLevel ? free || isUnlocked(activeLevel, settings.progress, levels) : false;
   const lp = activeLevel ? settings.progress[activeLevel.id] : undefined;
@@ -1006,7 +1131,11 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
   })();
 
   const positions: Position[] = isRunning && step
-    ? (step.position ? [step.position] : isRes ? positionsForPitchClass(step.pc, tuning) : [])
+    ? ((step.position && !step.anyString) || (step.position && !isRes)
+        ? [step.position]
+        : isRes
+          ? positionsForPitchClass(step.pc, tuning)
+          : [])
     : [];
   const showBoard = (phase === 'prep' || phase === 'listen' || phase === 'collect') && step?.position && (hint || step.kind === 'intro');
   const kindLabel: Record<StepKind, string> = { intro: 'NEW NOTE', block: 'REPEAT', mix: 'MIX', review: 'REVIEW', final: 'CHECK' };
@@ -1055,12 +1184,39 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
 
   // CRT & instruction readout across Idle / Running / Done on the exact same console
   const activeTargetString = isRunning && step?.position
-    ? step.position.string
+    ? (step.anyString && !showBoard ? undefined : step.position.string)
     : !isRunning && !isDone && previewString >= 0
       ? previewString
       : undefined;
 
   const isPatternStep = Boolean(step && !step.reinforced && (step.patternLen ?? 0) > 1);
+  const patternGhostPositions: Position[] = (() => {
+    if (!isRunning || isRes || !step?.position) return [];
+    if (step.anyString && showBoard) {
+      return positionsForPitchClass(step.pc, tuning).filter(
+        (p) => !(p.string === step.position!.string && p.fret === step.position!.fret),
+      );
+    }
+    if (!isPatternStep || step.kind !== 'intro') {
+      return [];
+    }
+    const pLen = step.patternLen ?? 0;
+    const pIdx = step.patternIdx ?? 0;
+    const groupStart = idx - pIdx;
+    if (pLen < 2 || groupStart < 0 || groupStart + pLen > steps.length) return [];
+    const seen = new Set<string>();
+    const out: Position[] = [];
+    for (let i = groupStart; i < groupStart + pLen; i++) {
+      const p = steps[i]?.position;
+      if (!p) continue;
+      if (p.string === step.position.string && p.fret === step.position.fret) continue;
+      const key = `${p.string}:${p.fret}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(p);
+    }
+    return out;
+  })();
   const isHiddenTheory = Boolean(step && !step.kind && step.prompt !== step.answer);
   const crtNote = isDone
     ? avg.toFixed(0)
@@ -1181,17 +1337,17 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         const heard = result.detectedMidi !== null
           ? noteWithOctave(Math.round(result.detectedMidi), settings.accidental)
           : null;
-        const locLabel = step.position
+        const locLabel = step.position && !step.anyString
           ? `${stringName(step.position)} str, ${step.position.fret === 0 ? 'open (0)' : `fret ${step.position.fret}`}`
           : '';
         const primary = result.pass
-          ? `✓ ${targetOctNote ?? step.answer}${locLabel ? ` · ${locLabel}` : ''}`
+          ? `✓ ${step.anyString ? `${step.answer}${step.degree ? ` · ${step.itemTitle} ${step.degree}` : ''}` : (targetOctNote ?? step.answer)}${locLabel ? ` · ${locLabel}` : ''}`
           : heard
-            ? `Heard ${heard} → ${locLabel || (targetOctNote ?? step.answer)}`
-            : `Missed → ${locLabel || (targetOctNote ?? step.answer)}`;
+            ? `Heard ${heard} → ${locLabel || (step.anyString ? step.answer : (targetOctNote ?? step.answer))}`
+            : `Missed → ${locLabel || (step.anyString ? step.answer : (targetOctNote ?? step.answer))}`;
         const coach = buildLiveCoach(result, {
-          targetMidi: step.midi,
-          targetStringName: stringName(step.position),
+          targetMidi: step.anyString ? undefined : step.midi,
+          targetStringName: step.anyString ? undefined : stringName(step.position),
           timeLimitMs: st.current.limitMs,
           hinted: st.current.hinted,
           beatOffsetMs: st.current.beatOff,
@@ -1206,20 +1362,63 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           pulse: reinforceNote,
         };
       }
+      const formatChordDegree = (title: string, deg?: string): string => {
+        if (!deg) return title;
+        if (title.toLowerCase().endsWith(deg.toLowerCase())) return title;
+        if (title.toLowerCase().endsWith('major') && deg === 'Major 3rd') return `${title} 3rd`;
+        if (title.toLowerCase().endsWith('minor') && deg === 'Minor 3rd') return `${title} ♭3rd`;
+        return `${title} ${deg}`;
+      };
       const cues: CueItem[] = (() => {
         if (step.position) {
           const isOpen = step.position.fret === 0;
           const isFret12 = step.position.fret === 12;
-          if (isPatternStep && (step.patternIdx ?? 0) > 0) {
-            if (step.kind === 'intro') {
+          if (isPatternStep) {
+            const pIdx = step.patternIdx ?? 0;
+            const chordRole = formatChordDegree(step.itemTitle, step.degree);
+            if (step.anyString) {
+              if (step.kind === 'intro') {
+                return [
+                  { label: 'TARGET', value: chordRole, tone: 'good', long: chordRole.length > 5 },
+                  { label: 'NOTE', value: step.answer, tone: 'good' },
+                  { label: 'STRING', value: 'ANY STRING', tone: 'good' },
+                ];
+              }
+              if (step.kind === 'mix') {
+                return [
+                  { label: 'TARGET', value: chordRole, tone: 'accent', long: chordRole.length > 5 },
+                  {
+                    label: pIdx === 0 ? 'NOTE' : 'BOX HINT',
+                    value: pIdx === 0 ? step.answer : (step.shapeHint ?? 'FROM ROOT'),
+                    tone: 'good',
+                    long: pIdx > 0 && (step.shapeHint ?? '').length > 10,
+                  },
+                  { label: 'STRING', value: 'ANY STRING', tone: 'neutral' },
+                ];
+              }
               return [
-                { label: 'NOTE', value: targetOctNote ?? step.answer, tone: 'good' },
+                { label: 'TARGET', value: chordRole, tone: 'accent', long: chordRole.length > 5 },
+                { label: 'STRING', value: 'ANY STRING', tone: 'neutral' },
                 {
-                  label: 'MOVE',
-                  value: step.shapeHint ?? `${stringName(step.position)} STRING`,
-                  tone: 'good',
-                  long: (step.shapeHint ?? '').length > 14,
+                  label: 'OCTAVE',
+                  value: hint
+                    ? `${stringName(step.position)} F${step.position.fret}`
+                    : step.octaveAboveRoot
+                      ? 'HIGHER OCTAVE'
+                      : 'ANY OCTAVE',
+                  tone: hint ? 'good' : 'neutral',
                 },
+              ];
+            }
+            const noteStrVal = `${targetOctNote ?? step.answer} · ${stringName(step.position)} STR`;
+            if (step.kind === 'intro') {
+              const secondVal =
+                pIdx === 0
+                  ? noteStrVal
+                  : `${targetOctNote ?? step.answer} · ${step.shapeHint ?? `${stringName(step.position)} STR`}`;
+              return [
+                { label: 'TARGET', value: chordRole, tone: 'good', long: chordRole.length > 5 },
+                { label: pIdx === 0 ? 'NOTE' : 'MOVE', value: secondVal, tone: 'good', long: true },
                 {
                   label: 'POSITION',
                   value: isOpen ? 'OPEN (FRET 0)' : isFret12 ? 'FRET 12 (HIGH)' : `FRET ${step.position.fret}`,
@@ -1228,13 +1427,30 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
               ];
             }
             if (step.kind === 'mix') {
+              if (pIdx === 0) {
+                return [
+                  { label: 'TARGET', value: chordRole, tone: 'accent', long: chordRole.length > 5 },
+                  { label: 'NOTE', value: noteStrVal, tone: 'neutral', long: true },
+                  {
+                    label: 'POSITION',
+                    value: isOpen
+                      ? 'OPEN (FRET 0)'
+                      : isFret12
+                        ? 'FRET 12 (HIGH)'
+                        : hint
+                          ? `FRET ${step.position.fret}`
+                          : 'FRETTED (1–11)',
+                    tone: hint ? 'good' : 'neutral',
+                  },
+                ];
+              }
               return [
-                { label: 'TARGET', value: step.degree ?? 'Interval', tone: 'accent' },
+                { label: 'TARGET', value: chordRole, tone: 'accent', long: chordRole.length > 5 },
                 {
                   label: 'SHAPE',
                   value: step.shapeHint ?? `${stringName(step.position)} STRING`,
                   tone: 'good',
-                  long: (step.shapeHint ?? '').length > 14,
+                  long: (step.shapeHint ?? '').length > 10,
                 },
                 {
                   label: 'POSITION',
@@ -1245,8 +1461,25 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                 },
               ];
             }
+            if (pIdx === 0) {
+              return [
+                { label: 'TARGET', value: chordRole, tone: 'accent', long: chordRole.length > 5 },
+                { label: 'NOTE', value: noteStrVal, tone: 'neutral', long: true },
+                {
+                  label: 'POSITION',
+                  value: isOpen
+                    ? 'OPEN (FRET 0)'
+                    : isFret12
+                      ? 'FRET 12 (HIGH)'
+                      : hint
+                        ? `FRET ${step.position.fret}`
+                        : 'FRETTED (1–11)',
+                  tone: hint ? 'good' : 'neutral',
+                },
+              ];
+            }
             return [
-              { label: 'TARGET', value: step.degree ?? 'Interval', tone: 'accent' },
+              { label: 'TARGET', value: chordRole, tone: 'accent', long: chordRole.length > 5 },
               { label: 'STRING', value: `${stringName(step.position)} STRING`, tone: 'neutral' },
               {
                 label: 'POSITION',
@@ -1303,23 +1536,33 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           cues,
           patternChips,
           detail: 'Keep the note ringing steadily…',
+          pulse: sessionPulse,
         };
       }
       const isPrep = phase === 'prep';
       const hasCustomPrompt = step.prompt !== step.answer;
+      const patternCapSuffix = isPatternStep && step.itemTitle ? step.itemTitle.toUpperCase() : null;
       if (step.kind === 'intro' && step.position) {
+        const anyStrIntro = step.anyString
+          ? `Play ${step.answer} anywhere · Green dot = easy box (${stringName(step.position)} str, fret ${step.position.fret})`
+          : null;
         return {
-          cap: isPrep ? 'GET READY · NEW NOTE' : 'PLAY THIS · NEW NOTE',
+          cap: patternCapSuffix
+            ? `${isPrep ? 'GET READY' : 'PLAY THIS'} · ${patternCapSuffix} (GUIDE)`
+            : isPrep ? 'GET READY · NEW NOTE' : 'PLAY THIS · NEW NOTE',
           primary: '',
           tone: 'good',
           cues,
+          patternChips,
           detail: !isPrep && noiseNote
             ? noiseNote
-            : hasCustomPrompt
-              ? `${step.prompt} · ${step.shapeHint ? `${step.shapeHint} · ` : ''}Follow green dot below`
-              : isPrep
-                ? 'Get ready — follow green dot below'
-                : 'New note · Follow green dot below',
+            : anyStrIntro
+              ? anyStrIntro
+              : hasCustomPrompt
+                ? `${step.prompt} · ${step.shapeHint ? `${step.shapeHint} · ` : ''}Follow green dot below`
+                : isPrep
+                  ? 'Get ready — follow green dot below'
+                  : 'New note · Follow green dot below',
           pulse: sessionPulse,
         };
       }
@@ -1332,10 +1575,17 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             : step.kind === 'final'
               ? 'Final check'
               : 'Recall';
+        const anyStrDetail = step.anyString
+          ? step.kind === 'mix'
+            ? `Play ${step.flowInPattern ? 'Root → 3rd → 5th → Octave in order ' : ''}on any string · Optional box hint shown`
+            : `Play ${step.flowInPattern ? 'all 4 notes in order ' : ''}on any string · Click SHOW NOTE for box dots`
+          : null;
         const baseDetail = step.reinforced
           ? `Reinforcement review · ${hasCustomPrompt ? step.prompt : octRule}`
-          : hasCustomPrompt
-            ? `${step.prompt} · ${modeTag}`
+          : anyStrDetail
+            ? anyStrDetail
+            : hasCustomPrompt
+              ? `${step.prompt} · ${modeTag}`
             : step.position.fret === 0
               ? `Open low octave · ${modeTag}`
               : step.position.fret === 12
@@ -1347,8 +1597,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                     : `${octRule} · Click SHOW NOTE if stuck`;
         return {
           cap: isPrep
-            ? (step.reinforced ? 'GET READY · REINFORCE' : 'GET READY · MIC MUTED')
-            : (step.reinforced ? 'REINFORCE · REVIEW' : 'PLAY THIS'),
+            ? (step.reinforced ? 'GET READY · REINFORCE' : patternCapSuffix ? `GET READY · ${patternCapSuffix}` : 'GET READY · MIC MUTED')
+            : (step.reinforced ? 'REINFORCE · REVIEW' : patternCapSuffix ? `PLAY THIS · ${patternCapSuffix}${step.kind === 'mix' ? ' (SHAPE)' : ''}` : 'PLAY THIS'),
           primary: '',
           tone: 'neutral',
           cues,
@@ -1359,8 +1609,8 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
       }
       return {
         cap: isPrep
-          ? (step.reinforced ? 'GET READY · REINFORCE' : 'GET READY · MIC MUTED')
-          : (step.reinforced ? 'REINFORCE · REVIEW' : 'PLAY THIS'),
+          ? (step.reinforced ? 'GET READY · REINFORCE' : patternCapSuffix ? `GET READY · ${patternCapSuffix}` : 'GET READY · MIC MUTED')
+          : (step.reinforced ? 'REINFORCE · REVIEW' : patternCapSuffix ? `PLAY THIS · ${patternCapSuffix}` : 'PLAY THIS'),
         primary: '',
         tone: 'neutral',
         cues,
@@ -1396,6 +1646,10 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           ? 'Note-first mode · Click joins once notes are locked in (speed tracked) · '
           : 'Note-first mode · Untimed so you can focus, speed tracked · ')
       : (activeLevel.desc ? `${activeLevel.desc} · ` : '');
+    const coachSuffix =
+      activeCoachDeck && !settings.coachedLevels[`${settings.activeUserId}::${activeLevel.id}`]
+        ? 'Includes visual & spoken pattern coaching first · '
+        : '';
     return {
       cap: 'SESSION BRIEF',
       primary: activeLevel.kind === 'primer'
@@ -1406,7 +1660,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
           ? `Play ${activeLevel.title} (${stringDisplayName(tuning, previewString)} string)`
           : `Play ${activeLevel.title}`,
       tone: 'neutral',
-      detail: `${briefPrefix}Press ${activeLevel.kind === 'primer' ? 'OPEN PRIMER' : 'START DRILL'} ▶ to begin`,
+      detail: `${coachSuffix}${briefPrefix}Press ${activeLevel.kind === 'primer' ? 'OPEN PRIMER' : 'START DRILL'} ▶ to begin`,
     };
   })();
 
@@ -1701,13 +1955,29 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
               </div>
             ) : (
               <div className="head-actions">
+                {selOpen && activeCoachDeck && (
+                  <button
+                    type="button"
+                    className="head-key neutral"
+                    title="Open visual & spoken pattern coaching lesson"
+                    onClick={() => {
+                      if (activeLevel) {
+                        setLevel(activeLevel);
+                        st.current.phase = 'coach';
+                        setPhase('coach');
+                      }
+                    }}
+                  >
+                    COACH 🎙
+                  </button>
+                )}
                 {savedSnap && selOpen && (
                   <button
                     type="button"
                     className="head-key neutral icon-only"
                     aria-label="Restart from step 1"
                     title="Restart from step 1"
-                    onClick={() => { clearSession(); if (activeLevel) void start(activeLevel, true); }}
+                    onClick={() => { clearSession(); if (activeLevel) void start(activeLevel, true, true); }}
                   >
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
@@ -1745,7 +2015,13 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                   {/^[A-G](#|b)?$/.test(crtNote) || /^\d+$/.test(crtNote) || crtNote === '-' ? (
                     <SevenSeg text={crtNote} color={crtColor} />
                   ) : (
-                    <span className="crt-text">{crtNote}</span>
+                    <span
+                      className={`crt-text ${
+                        crtNote.length <= 4 ? 'sz-short' : crtNote.length <= 7 ? 'sz-med' : 'sz-long'
+                      }`}
+                    >
+                      {crtNote}
+                    </span>
                   )}
                 </div>
                 <LedRows
@@ -1808,7 +2084,7 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
                       ))}
                     </div>
                   )}
-                  {instr.detail && <div className="instr-detail">{instr.detail}</div>}
+                  {instr.detail && <div className="instr-detail" title={instr.detail}>{instr.detail}</div>}
                   {instr.pulse && <div className={`coach-pulse ${instr.pulse.tone}`}>{instr.pulse.text}</div>}
                   {instr.coach && (instr.coach.good.length > 0 || instr.coach.fix.length > 0) && (
                     <div className="coach-rows">
@@ -1903,6 +2179,9 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
         <div className="strip session-strip">
           <Fretboard
             tuning={tuning}
+            highlight={patternGhostPositions}
+            colorAt={patternGhostPositions.length ? () => 'rgba(255, 184, 77, 0.34)' : undefined}
+            labels={patternGhostPositions.length > 0}
             markers={sessionMarkers}
             accidental={settings.accidental}
             activeString={activeTargetString}
@@ -1910,6 +2189,28 @@ export function Drill({ onOpenPlacement }: { onOpenPlacement?: () => void } = {}
             wide
           />
         </div>
+      )}
+
+      {mistakeCoach && (
+        <MistakeCoachModal
+          target={mistakeCoach}
+          tuning={tuning}
+          accidental={settings.accidental}
+          a4={settings.a4}
+          noiseFloor={settings.noiseFloor}
+          roomGate={settings.roomGate}
+          sfxOn={settings.sfxOn}
+          soundKit={settings.soundKit}
+          onClose={() => {
+            resetMistakeKey(st.current.mistakes, mistakeCoach.key);
+            mistakeModalOpenRef.current = false;
+            setMistakeCoach(null);
+            const curStep = stepsRef.current[idxRef.current];
+            if (curStep) {
+              beginStep(curStep, idxRef.current);
+            }
+          }}
+        />
       )}
 
       {guideOpen && (

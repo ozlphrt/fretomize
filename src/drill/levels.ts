@@ -35,6 +35,12 @@ export interface Step {
   strictOctave?: boolean;
   /** Fretboard geometry move hint from preceding root (e.g. "1 str up, 1 fret back") */
   shapeHint?: string;
+  /** Accept the target pitch class on any string & octave; position serves as an optional box hint. */
+  anyString?: boolean;
+  /** On Octave steps in any-string mode, require the played note to sit above the Root note just played. */
+  octaveAboveRoot?: boolean;
+  /** Keep continuous flow inside multi-note arpeggio runs without mid-run pauses or voice prompts. */
+  flowInPattern?: boolean;
 }
 
 export interface Item {

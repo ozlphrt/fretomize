@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { playReferenceNote } from '../audio/sfx';
+import { playReferenceNote, warmBassSamples } from '../audio/sfx';
 import { speakCue, speechSupported, stopSpeech } from '../audio/speech';
 import { getTuning, stringDisplayName, type Position, type Tuning } from '../music/fretboard';
 import { FLAT_NAMES, isNatural, noteName, pitchClass, SHARP_NAMES } from '../music/notes';
 import { SCALES } from '../music/theory';
 import { useSettings } from '../store/settings';
-import { Fretboard } from './Fretboard';
+import { Fretboard, type FretMarker } from './Fretboard';
 
 interface Props {
   levelId?: string;
@@ -13,11 +13,11 @@ interface Props {
 }
 
 const ROOT_CHOICES: { label: string; pc: number }[] = [
+  { label: 'G', pc: 7 },
   { label: 'A', pc: 9 },
   { label: 'C', pc: 0 },
   { label: 'D', pc: 2 },
   { label: 'F', pc: 5 },
-  { label: 'G', pc: 7 },
 ];
 
 const COL_ROOT = '#ff9c2a';
@@ -121,122 +121,85 @@ function buildScaleBox(
 
 const INTERVAL_CARDS: IntervalCardDef[] = [
   {
-    title: 'Major scale: the map behind intervals',
+    title: 'Major pattern: learn the whole box first',
+    scaleKind: 'major',
+    highlightSemis: [4, 7, 12],
+    audioLabel: 'MAJOR PATTERN',
+    audioSemis: [0, 4, 7, 12],
+    legend: [
+      { label: 'Root', color: COL_ROOT },
+      { label: 'Major 3rd, 5th & Octave', color: COL_PRIMARY },
+      { label: 'Full Major scale', color: COL_SCALE },
+    ],
+    what: 'Instead of memorizing notes one by one, see the whole Major chord box at once: Root, Major 3rd, 5th, and Octave on top.',
+    why: 'Once this 4-note box feels natural under your fingers, you can shift the exact same shape to G, A, C, D, or any key.',
+    attention: 'Notice the gold Root, how the whole Major scale sits in the same 4-fret span, and how the Octave locks the top edge.',
+    avoid: 'Do not rush to remember note names on every single interval yet — lock the shape visually first.',
+    spoken: (r, sName, f) =>
+      `Start with the full ${r} major pattern on ${sName} string fret ${f}. See how the root, major third, fifth, and octave form one compact box you can move to any root.`,
+  },
+  {
+    title: 'Major 3rd & 5th inside the box',
     scaleKind: 'major',
     highlightSemis: [4, 7],
-    audioLabel: 'SCALE',
-    audioSemis: [0, 2, 4, 5, 7, 9, 11, 12],
+    audioLabel: 'ROOT → 3RD / 5TH',
+    audioSemis: [0, 4, 0, 7],
     legend: [
       { label: 'Root', color: COL_ROOT },
-      { label: 'Major 3rd & 5th', color: COL_PRIMARY },
-      { label: 'Other scale notes', color: COL_SCALE },
-    ],
-    what: 'A scale is a 7-note ladder above a Root. Every interval name (3rd, 5th, 7th) simply counts steps up from that Root inside the ladder.',
-    why: 'Instead of hunting random note names one by one, you learn fixed physical shapes under your fingers that shift to any key.',
-    attention: 'Notice the Root anchor in gold and how the green chord tones (3rd and 5th) frame the whole box around it.',
-    avoid: 'Do not memorize one frozen fret number — watch the spacing between the Root and each colored dot so you can move it anywhere.',
-    spoken: (r, sName, f) =>
-      `Think of the ${r} major scale as your map. Start on ${r} on the ${sName} string, fret ${f}. Every interval in Stage 4 measures distance up from that gold root dot.`,
-  },
-  {
-    title: 'Perfect 5th (power shape)',
-    scaleKind: 'major',
-    highlightSemis: [7],
-    audioLabel: 'ROOT → 5TH',
-    audioSemis: [0, 7, 0, 7],
-    legend: [
-      { label: 'Root', color: COL_ROOT },
-      { label: 'Perfect 5th (+7 st)', color: COL_PRIMARY },
+      { label: 'Major 3rd (-1 fret) & 5th (+2 frets)', color: COL_PRIMARY },
       { label: 'Major scale context', color: COL_SCALE },
     ],
-    what: 'The 5th sits 7 half steps above the Root: 1 string higher and 2 frets up (the classic power-chord box).',
-    why: 'It is the strongest groove anchor in bass and guitar lines — stable over both major and minor chords.',
-    attention: 'Lock the diagonal 1-string-up, 2-frets-up spacing visually before your finger moves; also notice the octave sits directly on the next string.',
-    avoid: 'Avoid reaching sideways on the same string (+7 frets) unless shifting position, and do not flatten it by 1 fret (that is a tense tritone).',
+    what: 'From your gold Root, two simple diagonal moves give the core chord tones: Major 3rd (1 string up, 1 fret back) and 5th (1 string up, 2 frets up).',
+    why: 'The 5th anchors your groove; the Major 3rd creates that open, bright major sound.',
+    attention: 'Picture both targets sitting on the very next higher string from the Root before you move a finger.',
+    avoid: 'Avoid jumping blindly on the same string when the 1-string-up box keeps everything in one hand position.',
     spoken: (r, sName, f) =>
-      `Here is the Perfect 5th from ${r} on ${sName} string fret ${f}. Go one string higher and two frets up. Same power shape everywhere across standard four-ths strings.`,
+      `Inside the ${r} major box at fret ${f} on ${sName} string, both key intervals sit on the next string up: step one fret back for the bright major third, or two frets up for the solid fifth.`,
   },
   {
-    title: 'Major 3rd (bright & resolved)',
-    scaleKind: 'major',
-    highlightSemis: [4],
-    audioLabel: 'ROOT → MAJ 3RD',
-    audioSemis: [0, 4, 7, 4],
-    legend: [
-      { label: 'Root', color: COL_ROOT },
-      { label: 'Major 3rd (+4 st)', color: COL_PRIMARY },
-      { label: 'Major scale context', color: COL_SCALE },
-    ],
-    what: 'The Major 3rd sits 4 half steps above the Root: 1 string higher and 1 fret back toward the nut.',
-    why: 'The 3rd decides a chord’s emotional mood. One Major 3rd instantly sounds open, bright, and resolved.',
-    attention: 'Anchor your middle or pinky on the Root so your index finger drops naturally 1 string up and 1 fret back onto the Major 3rd.',
-    avoid: 'Avoid playing the 1-fret-back shape on a low fret-0 open string by mistake — shift up to a fretted Root or count 4 frets on the same string.',
-    spoken: (r, sName, f) =>
-      `For the Major 3rd above ${r} at fret ${f} on the ${sName} string, step one string higher and one fret back toward the nut. Listen for that bright, happy lift.`,
-  },
-  {
-    title: 'Minor 3rd vs Major 3rd (dark vs bright)',
+    title: 'Minor pattern: same box, lower the 3rd',
     scaleKind: 'minor',
-    highlightSemis: [3],
+    highlightSemis: [3, 7, 12],
     contrastSemis: [4],
-    audioLabel: 'MIN 3RD vs MAJ 3RD',
-    audioSemis: [0, 3, 0, 4, 0, 3],
+    audioLabel: 'MINOR PATTERN',
+    audioSemis: [0, 3, 7, 12],
     legend: [
       { label: 'Root', color: COL_ROOT },
-      { label: 'Minor 3rd (+3 st)', color: COL_PRIMARY },
-      { label: 'Major 3rd contrast', color: COL_CONTRAST },
+      { label: 'Minor 3rd (+3 frets), 5th & Octave', color: COL_PRIMARY },
+      { label: 'Major 3rd (1 fret higher)', color: COL_CONTRAST },
       { label: 'Natural minor scale', color: COL_SCALE },
     ],
-    what: 'Lowering the Major 3rd by just 1 fret gives the Minor 3rd (♭3): 1 string higher and 2 frets back, or 3 frets up on the same string.',
-    why: 'Just 1 half-step separates major from minor harmony — essential for blues, rock, minor progressions, and pentatonic lines.',
-    attention: 'Compare the green ♭3rd against the blue Major 3rd right next to it. On a single string, 3 frets up is always the Minor 3rd.',
-    avoid: 'Watch for fret-1 roots where moving 2 frets back runs past the nut — switch to the same-string +3 fret shape instead.',
-    spoken: (r) =>
-      `The Minor 3rd lowers the Major 3rd by just one fret. Look at the Natural Minor scale around ${r}: one string up and two frets back, or three frets higher on the same string.`,
-  },
-  {
-    title: 'Flat 7th & Major 7th (groove vs dreamy)',
-    scaleKind: 'minor',
-    highlightSemis: [10],
-    contrastSemis: [11],
-    audioLabel: '♭7TH vs MAJ 7TH',
-    audioSemis: [0, 10, 12, 0, 11, 12],
-    legend: [
-      { label: 'Root', color: COL_ROOT },
-      { label: 'Flat 7th (♭7 · +10 st)', color: COL_PRIMARY },
-      { label: 'Major 7th (+11 st)', color: COL_CONTRAST },
-      { label: 'Minor scale context', color: COL_SCALE },
-    ],
-    what: 'Think backward from the Octave (+2 strings, +2 frets): 1 fret below the octave is the Major 7th (+11 st); 2 frets below the octave is the Flat 7th (+10 st).',
-    why: 'Flat 7th creates classic blues/funk dominant tension; Major 7th gives lush jazz and R&B color leading smoothly into the octave.',
-    attention: 'Find your familiar Octave shape first, then simply step back 1 fret for Major 7th or 2 frets back (directly above the Root) for Flat 7th.',
-    avoid: 'Never try to count up 10 or 11 frets from the Root — always navigate back from the Octave anchor.',
+    what: 'Minor keeps the exact same Root, 5th, and Octave — only the 3rd drops by 1 fret (+3 frets up on the same string, or 1 string up & 2 frets back).',
+    why: 'Learning Minor as one small tweak to the Major box means you learn minor keys twice as fast without starting from zero.',
+    attention: 'Compare the green Minor 3rd with the cyan Major 3rd right next to it — that single 1-fret shift changes the whole mood.',
+    avoid: 'Do not treat Minor as a brand-new diagram; anchor on the 5th and Octave you already know and just pull the 3rd down one fret.',
     spoken: () =>
-      'To find any seventh fast, picture your octave two strings up and two frets up. Step two frets back for a soulful flat seven, or one fret back for a dreamy major seven.',
+      'The minor pattern uses the exact same root, fifth, and octave. Only the third moves down one fret — just three frets above the root on the same string, giving that darker minor sound.',
   },
   {
-    title: 'How to lock shapes on your neck',
+    title: 'Your Stage 4 path (play any string, learn in order)',
     scaleKind: 'major',
-    highlightSemis: [4, 7, 11],
+    highlightSemis: [4, 7, 12],
     contrastSemis: [3, 10],
-    audioLabel: 'ARPEGGIO',
-    audioSemis: [0, 4, 7, 11, 12],
+    audioLabel: 'CHORD COMPARE',
+    audioSemis: [0, 4, 7, 12, 0, 3, 7, 12],
     legend: [
       { label: 'Root', color: COL_ROOT },
-      { label: 'Major 3 / 5 / Maj 7', color: COL_PRIMARY },
-      { label: '♭3 / ♭7 minor twists', color: COL_CONTRAST },
+      { label: 'Major box tones', color: COL_PRIMARY },
+      { label: '♭3rd & ♭7th minor twists', color: COL_CONTRAST },
     ],
-    what: 'All Stage 4 drills work in 3 phases: green-dot shape intro, shape-hinted practice without spoilers, and a clean final ear-and-neck check.',
-    why: 'Seeing the geometric move first builds muscle memory; removing the dots at the end ensures you truly own the sound and shape.',
-    attention: 'Say the note name and feel the distance from the Root on every step so you link ear, fretboard geometry, and note names together.',
-    avoid: 'Do not rush straight into guessing frets blindly — pause when the shape hint appears and visualize the Root before plucking.',
+    what: 'Stage 4 lets you play every Root, 3rd, 5th, and Octave on any string while staying on one chord (G Major, then C Major; A Minor, then D Minor) until it sticks.',
+    why: 'Any right note counts as a hit, so you never get punished for picking another string — while green dots still show the easy moveable box.',
+    attention: 'Walk smoothly through Root → 3rd → 5th → Octave in ascending order to hear how the full Major or Minor chord rings together.',
+    avoid: 'Do not pluck the exact same low Root note for the Octave step — step up onto any higher Octave position.',
     extraList: [
-      '1 · Hear the Root–Interval sound first and trace the box.',
-      '2 · Practice using the move hint (+1 str, -1 fret, etc.) with no spoiler note name.',
-      '3 · Lock it in during the final unguided check before trying the Stage 4 Trial.',
+      '1 · Major arpeggio (G Major then C Major) in order on any string',
+      '2 · Isolate Major 3rd & Perfect 5th above G & C on any string',
+      '3 · Minor arpeggio (A Minor then D Minor) in order on any string',
+      '4 · Isolate Minor 3rd & 7ths (♭7 / Maj 7) on any string',
     ],
     spoken: () =>
-      'You are ready to play. Every Stage 4 lesson starts with the visual shape, shifts to move hints, and finishes with clean unguided recall. Hit start drill whenever you are ready.',
+      'Here is your Stage 4 roadmap: play the full Major arpeggio in order on G Major and C Major using any string, practice 3rds and 5ths, then follow the exact same flow for A Minor, D Minor, and sevenths.',
   },
 ];
 
@@ -244,33 +207,46 @@ export function Primer({ levelId = 'primer', onDone }: Props) {
   const settings = useSettings();
   const tuning = getTuning(settings.tuningId);
   const [page, setPage] = useState(0);
-  const [rootPc, setRootPc] = useState(9); // A
+  const [rootPc, setRootPc] = useState(7); // G
   const [playingAudio, setPlayingAudio] = useState(false);
+  const [activeStepIdx, setActiveStepIdx] = useState<number | null>(null);
+  const [animSeq, setAnimSeq] = useState(0);
   const [speakingVoice, setSpeakingVoice] = useState(false);
+  const [autoVoice, setAutoVoice] = useState(settings.speakNotes);
   const timersRef = useRef<number[]>([]);
+  const speechTokenRef = useRef(0);
 
   const clearTimers = () => {
     for (const id of timersRef.current) window.clearTimeout(id);
     timersRef.current = [];
     setPlayingAudio(false);
+    setActiveStepIdx(null);
   };
+
+  const stopVoiceNow = () => {
+    speechTokenRef.current += 1;
+    stopSpeech();
+    setSpeakingVoice(false);
+  };
+
+  useEffect(() => {
+    warmBassSamples();
+  }, []);
 
   useEffect(() => {
     setPage(0);
     clearTimers();
-    stopSpeech();
-    setSpeakingVoice(false);
+    stopVoiceNow();
   }, [levelId]);
 
   useEffect(() => {
     clearTimers();
-    stopSpeech();
-    setSpeakingVoice(false);
+    stopVoiceNow();
   }, [page, rootPc]);
 
   useEffect(() => () => {
     for (const id of timersRef.current) window.clearTimeout(id);
-    stopSpeech();
+    stopVoiceNow();
   }, []);
 
   const isIntervals = levelId === 'primer-intervals';
@@ -287,7 +263,7 @@ export function Primer({ levelId = 'primer', onDone }: Props) {
     const rootPos = anchor;
 
     for (const st of card.highlightSemis) {
-      const preferDelta = st >= 10 ? 2 : st >= 3 ? 1 : 0;
+      const preferDelta = st === 3 && card.scaleKind === 'minor' ? 0 : st >= 10 ? 2 : st >= 3 ? 1 : 0;
       const p = findIntervalPos(tuning, anchor, st, preferDelta);
       if (p) primaryMap.set(posKey(p), p);
     }
@@ -316,9 +292,22 @@ export function Primer({ levelId = 'primer', onDone }: Props) {
     };
 
     const audioMidis = card.audioSemis.map((s) => anchor.midi + s);
+    const audioPositions: Position[] = card.audioSemis.map((st) => {
+      if (st === 0) return anchor;
+      const preferDelta = st === 3 && card.scaleKind === 'minor' ? 0 : st >= 10 ? 2 : st >= 3 ? 1 : 0;
+      return findIntervalPos(tuning, anchor, st, preferDelta) ?? anchor;
+    });
     const rootName = (settings.accidental === 'flat' ? FLAT_NAMES : SHARP_NAMES)[rootPc];
     const rootStrName = stringDisplayName(tuning, anchor.string);
-    const script = card.spoken(rootName, rootStrName, anchor.fret);
+    const rootSpeechStr =
+      rootStrName === 'A'
+        ? 'the A'
+        : rootStrName === 'Ab' || rootStrName === 'A♭'
+          ? 'the A flat'
+          : rootStrName === 'A#'
+            ? 'the A sharp'
+            : rootStrName;
+    const script = card.spoken(rootName, rootSpeechStr, anchor.fret);
 
     return {
       card,
@@ -329,14 +318,60 @@ export function Primer({ levelId = 'primer', onDone }: Props) {
       ringKeys,
       colorAt,
       audioMidis,
+      audioPositions,
       script,
     };
   }, [tuning, rootPc, page, settings.accidental]);
 
+  const canSpeak = speechSupported();
+
+  useEffect(() => {
+    if (!isIntervals || !autoVoice || !canSpeak) return;
+    const myToken = ++speechTokenRef.current;
+    const id = window.setTimeout(() => {
+      if (speechTokenRef.current !== myToken) return;
+      setSpeakingVoice(true);
+      void speakCue(boxData.script, {
+        rate: 0.96,
+        voiceURI: settings.voiceURI || undefined,
+      }).finally(() => {
+        if (speechTokenRef.current === myToken) setSpeakingVoice(false);
+      });
+    }, 220);
+    return () => {
+      window.clearTimeout(id);
+      if (speechTokenRef.current === myToken) {
+        speechTokenRef.current += 1;
+        stopSpeech();
+        setSpeakingVoice(false);
+      }
+    };
+  }, [isIntervals, autoVoice, canSpeak, boxData.script, page, rootPc, settings.voiceURI]);
+
+  useEffect(() => {
+    if (!isIntervals || playingAudio || !boxData.audioPositions.length) return;
+    let alive = true;
+    let step = 0;
+    const len = boxData.audioPositions.length;
+    const startId = window.setTimeout(() => {
+      if (!alive) return;
+      setActiveStepIdx(0);
+    }, 280);
+    const intervalId = window.setInterval(() => {
+      if (!alive) return;
+      step = (step + 1) % len;
+      setActiveStepIdx(step);
+    }, 720);
+    return () => {
+      alive = false;
+      window.clearTimeout(startId);
+      window.clearInterval(intervalId);
+    };
+  }, [isIntervals, playingAudio, page, rootPc, boxData.audioPositions.length]);
+
   function done() {
     clearTimers();
-    stopSpeech();
-    setSpeakingVoice(false);
+    stopVoiceNow();
     settings.recordLevel(levelId, 1, 0.5);
     onDone();
   }
@@ -348,33 +383,49 @@ export function Primer({ levelId = 'primer', onDone }: Props) {
     setPlayingAudio(true);
     midis.forEach((m, i) => {
       const id = window.setTimeout(() => {
-        playReferenceNote(m, { isGuitar, a4: settings.a4 });
+        setActiveStepIdx(i);
+        setAnimSeq((s) => s + 1);
+        playReferenceNote(m, {
+          isGuitar,
+          a4: settings.a4,
+          duration: i === midis.length - 1 ? 1.45 : 0.95,
+        });
         if (i === midis.length - 1) {
-          const endId = window.setTimeout(() => setPlayingAudio(false), 450);
+          const endId = window.setTimeout(() => {
+            setPlayingAudio(false);
+            setActiveStepIdx(null);
+          }, 750);
           timersRef.current.push(endId);
         }
-      }, i * 460);
+      }, i * 540);
       timersRef.current.push(id);
     });
   }
 
   function toggleVoice(text: string) {
     if (speakingVoice) {
-      stopSpeech();
-      setSpeakingVoice(false);
+      stopVoiceNow();
       return;
     }
-    stopSpeech();
+    stopVoiceNow();
+    const myToken = ++speechTokenRef.current;
     setSpeakingVoice(true);
-    void speakCue(text, { voiceURI: settings.voiceURI || undefined }).finally(() => {
-      setSpeakingVoice(false);
+    void speakCue(text, {
+      rate: 0.96,
+      voiceURI: settings.voiceURI || undefined,
+    }).finally(() => {
+      if (speechTokenRef.current === myToken) setSpeakingVoice(false);
     });
   }
 
   if (isIntervals) {
-    const { card, anchor, rootName, rootStrName, highlight, colorAt, audioMidis, script } = boxData;
+    const { card, anchor, rootName, rootStrName, highlight, colorAt, audioMidis, audioPositions, script } = boxData;
     const last = page === INTERVAL_CARDS.length - 1;
-    const canSpeak = speechSupported();
+    const activePos =
+      activeStepIdx !== null && audioPositions.length > 0
+        ? (audioPositions[activeStepIdx % audioPositions.length] ?? null)
+        : null;
+    const activeMarkers: FretMarker[] = activePos ? [{ ...activePos, kind: 'hit' }] : [];
 
     return (
       <div className="rack">
@@ -384,93 +435,108 @@ export function Primer({ levelId = 'primer', onDone }: Props) {
             <button type="button" className="link" onClick={done}>skip to drill</button>
           </header>
 
-          <div className="primer-root-bar">
-            <span className="primer-root-lbl">MOVEABLE ROOT</span>
-            <div className="primer-root-btns" role="group" aria-label="Select moveable root note">
-              {ROOT_CHOICES.map((r) => (
-                <button
-                  key={r.label}
-                  type="button"
-                  className={`primer-root-btn ${rootPc === r.pc ? 'active' : ''}`}
-                  onClick={() => setRootPc(r.pc)}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-            <span className="primer-root-pos">
-              {rootName} on {rootStrName} · Fret {anchor.fret}
-            </span>
-          </div>
-
-          <h3 className="primer-title">{card.title}</h3>
-
-          <Fretboard
-            tuning={tuning}
-            highlight={highlight}
-            accidental={settings.accidental}
-            colorAt={colorAt}
-            labels
-            ring
-            wide
-          />
-
-          <div className="primer-subbar">
-            <div className="primer-legend">
-              {card.legend.map((item) => (
-                <span key={item.label} className="primer-leg-item">
-                  <i className="primer-leg-dot" style={{ background: item.color }} />
-                  {item.label}
-                </span>
-              ))}
+          <div key={page} className="lc-slide-stage">
+            <div className="primer-root-bar">
+              <span className="primer-root-lbl">MOVEABLE ROOT</span>
+              <div className="primer-root-btns" role="group" aria-label="Select moveable root note">
+                {ROOT_CHOICES.map((r) => (
+                  <button
+                    key={r.label}
+                    type="button"
+                    className={`primer-root-btn ${rootPc === r.pc ? 'active' : ''}`}
+                    onClick={() => setRootPc(r.pc)}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <span className="primer-root-pos">
+                {rootName} on {rootStrName} · Fret {anchor.fret}
+              </span>
             </div>
 
-            <div className="primer-audio-bar">
-              <button
-                type="button"
-                className={`head-key neutral ${playingAudio ? 'active' : ''}`}
-                onClick={() => playSequence(audioMidis)}
-              >
-                HEAR {card.audioLabel} ({noteName(anchor.midi, settings.accidental)}) 🔊
-              </button>
-              {canSpeak && (
+            <h3 className="lc-hero-title">{card.title}</h3>
+
+            <Fretboard
+              tuning={tuning}
+              highlight={highlight}
+              markers={activeMarkers}
+              accidental={settings.accidental}
+              colorAt={colorAt}
+              animKey={playingAudio ? `pr-play-${page}-${rootPc}-${animSeq}` : `pr-idle-${page}-${rootPc}`}
+              labels
+              ring
+              wide
+            />
+
+            <div className="primer-subbar">
+              <div className="primer-legend">
+                {card.legend.map((item) => (
+                  <span key={item.label} className="primer-leg-item">
+                    <i className="primer-leg-dot" style={{ background: item.color }} />
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+
+              <div className="primer-audio-bar">
                 <button
                   type="button"
-                  className={`head-key neutral ${speakingVoice ? 'active' : ''}`}
-                  onClick={() => toggleVoice(script)}
+                  className={`head-key neutral ${playingAudio ? 'active' : ''}`}
+                  onClick={() => playSequence(audioMidis)}
                 >
-                  {speakingVoice ? 'STOP VOICE ■' : 'COACH VOICE 🎙'}
+                  HEAR {card.audioLabel} ({noteName(anchor.midi, settings.accidental)}) 🔊
                 </button>
-              )}
+                {canSpeak && (
+                  <>
+                    <button
+                      type="button"
+                      className={`head-key neutral lc-voice-btn ${speakingVoice ? 'active' : ''}`}
+                      onClick={() => toggleVoice(script)}
+                    >
+                      {speakingVoice ? (
+                        <>
+                          <span className="lc-eq" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          STOP VOICE
+                        </>
+                      ) : (
+                        '🎙 REPLAY VOICE'
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className={`head-key neutral ${autoVoice ? 'active' : ''}`}
+                      onClick={() => {
+                        const next = !autoVoice;
+                        setAutoVoice(next);
+                        if (!next) stopVoiceNow();
+                      }}
+                    >
+                      {autoVoice ? 'AUTO-VOICE: ON' : 'AUTO-VOICE: OFF'}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="primer-coach-grid">
-            <div className="primer-coach-card">
-              <span className="primer-coach-tag">WHAT IT IS</span>
-              <p>{card.what}</p>
-            </div>
-            <div className="primer-coach-card">
-              <span className="primer-coach-tag">WHY IT MATTERS</span>
-              <p>{card.why}</p>
-            </div>
-            <div className="primer-coach-card focus">
-              <span className="primer-coach-tag">PAY ATTENTION</span>
+            <div className="lc-takeaway">
+              <span className="lc-takeaway-tag">KEY FOCUS</span>
               <p>{card.attention}</p>
             </div>
-            <div className="primer-coach-card avoid">
-              <span className="primer-coach-tag">AVOID</span>
-              <p>{card.avoid}</p>
-            </div>
-          </div>
 
-          {card.extraList && (
-            <ul className="primer-steps-list">
-              {card.extraList.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          )}
+            {card.extraList && (
+              <ul className="primer-steps-list">
+                {card.extraList.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+          </div>
 
           <div className="primer-foot">
             <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
@@ -479,7 +545,7 @@ export function Primer({ levelId = 'primer', onDone }: Props) {
             <span className="primer-foot-step">Card {page + 1} of {INTERVAL_CARDS.length}</span>
             {last ? (
               <button type="button" className="primer-go" onClick={done}>
-                Start Fifths Drill ▶
+                Start Major Pattern ▶
               </button>
             ) : (
               <button type="button" className="primer-go" onClick={() => setPage(page + 1)}>
